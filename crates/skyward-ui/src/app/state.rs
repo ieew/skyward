@@ -364,7 +364,7 @@ impl Default for State {
             part_work: None,
             update: Standing::None,
             wlan: None,
-            wlan_on: false,
+            wlan_on: true,
             saved: SavedNetworks::default(),
             left: Vec::new(),
             asked_join: None,

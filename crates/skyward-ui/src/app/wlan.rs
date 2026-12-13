@@ -670,9 +670,8 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         assert!(app.resume_wlan().is_empty(), "a phone whose WLAN is not brought up");
         app.state.wlan = Some(Wlan::default());
-        assert!(app.resume_wlan().is_empty(), "left off, it stays off");
-        app.act(Action::Open(Screen::Wlan), 0);
-        tap(&mut app, &f, &i, Action::Toggle(Switch::Wlan));
+        assert_eq!(app.resume_wlan(), vec![Effect::Wlan(true)], "on by default");
+        assert!(!app.state.wifi_adb);
         let kept = app.settings();
         assert!(kept.wlan);
         // A WLAN that did not come up is tried again at the next start.
@@ -688,5 +687,9 @@ mod tests {
         next.act(Action::Open(Screen::Wlan), 0);
         tap(&mut next, &f, &i, Action::Toggle(Switch::Wlan));
         assert!(!next.settings().wlan);
+        let mut restarted = App::new(Screen::Home, W, H, PPD);
+        restarted.state.wlan = Some(Wlan::default());
+        restarted.take_settings(Some(&next.settings()), None);
+        assert!(restarted.resume_wlan().is_empty(), "left off, it stays off");
     }
 }

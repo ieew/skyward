@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(json["backup"]["parts"], serde_json::json!(["boot", "modem"]));
         assert_eq!(json["logs"]["to"], "temporary");
         assert_eq!(json["logs"]["skipped"], serde_json::json!([]), "every log is exported at first");
-        assert_eq!(json["wlan"], false, "the WLAN starts off");
+        assert_eq!(json["wlan"], true, "the WLAN starts on");
         assert_eq!(json["spoken"], "zh-Hans");
         assert!(json.get("language").is_none(), "no language is chosen until one is");
         let never = Settings::of(&State { screen_off: SCREEN_OFF.len() - 1, ..State::default() });
