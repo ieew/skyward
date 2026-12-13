@@ -34,6 +34,15 @@ pub const SDCARD: &str = "/sdcard";
 /// The phone's owner, the first of its users.
 const OWNER: u32 = 0;
 
+/// Leave a line in the kernel log, where the choice of a blob that did
+/// not open can be looked into from outside the recovery.
+fn note(message: &str) {
+    use std::io::Write;
+    if let Ok(mut log) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
+        let _ = writeln!(log, "skyward: {message}");
+    }
+}
+
 /// Unwrap the key the phone keeps for its data partition and give the
 /// storage hardware the form of it that lasts until the phone is started
 /// again.
@@ -346,6 +355,20 @@ fn open_users(service: &KeyMint) -> Result<Vec<u32>> {
 /// Where a phone keeps what it needs to recover a user's own secret.
 const PROTECTORS: &str = "/data/system_de";
 
+/// The blob beside `of` that a user's own credential opens without the
+/// phone's weaver, where there is one: it keeps the record of that
+/// credential and the bytes it is bound to, and no slot of the weaver.
+fn sibling(dir: &Path, ids: &[String], of: &str) -> Option<String> {
+    ids.iter()
+        .find(|other| {
+            other.as_str() != of
+                && dir.join(format!("{other}.pwd")).is_file()
+                && dir.join(format!("{other}.secdis")).is_file()
+                && !dir.join(format!("{other}.weaver")).exists()
+        })
+        .cloned()
+}
+
 /// Read what a user's own credential keeps their secret behind. A phone
 /// may keep more than one blob for a user: Android keeps one for each
 /// token some part of the phone was given to reach the secret with, and
@@ -385,6 +408,21 @@ fn protector(user: u32) -> Result<crate::user::Protector> {
                 ids.len()
             ),
         },
+    };
+    // HyperOS keeps a second blob for a user beside the one its own
+    // settings name, bound to the bytes lying beside it rather than to a
+    // slot of the phone's weaver. Where the recorded blob is kept behind
+    // a weaver and one beside it is not, the one beside it is taken: it
+    // is the same credential's, and it opens without the secure element
+    // a recovery cannot always reach. The recovery that does open this
+    // phone's data opens it that way, with the secure element's service
+    // left down.
+    let id = match dir.join(format!("{id}.weaver")).exists().then(|| sibling(&dir, &ids, &id)).flatten() {
+        Some(beside) => {
+            note(&format!("the blob {id} is kept behind a weaver; taking the blob beside it, {beside}"));
+            beside
+        }
+        None => id,
     };
     // A user who has set a screen lock has what the phone recorded about
     // it beside the blob; a user who has set none has nothing there.
