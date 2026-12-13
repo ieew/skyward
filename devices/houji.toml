@@ -28,6 +28,26 @@ load = ["synaptics_tcm2"]
 [touch]
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 
+# Stage the libraries the key services need out of the installed system,
+# and write the linker config and wrapper they are started through. This
+# runs before every service that uses the phone's keys.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "mkdir -p /kmlibs && cp /mnt/system/system/lib64/libhardware.so /mnt/system/system/lib64/libvndksupport.so /mnt/system/system/lib64/libdmabufheap.so /mnt/system/system/lib64/libc++.so /mnt/system/system/lib64/libnetutils.so /mnt/system/system/lib64/bootstrap/libdl_android.so /kmlibs/ && cp /mnt/system/system/lib64/libc++_shared.so /kmlibs/ 2>/dev/null || true; cp /vendor/lib64/hw/libqtigatekeeper.so /kmlibs/ 2>/dev/null || cp /vendor/lib64/libqtigatekeeper.so /kmlibs/ 2>/dev/null || true; cp /vendor/lib64/hw/libEseUtils.so /kmlibs/ 2>/dev/null || cp /vendor/lib64/libEseUtils.so /kmlibs/ 2>/dev/null || true; printf '[recovery]\\nnamespace.default.isolated = false\\n' > /kmlibs/ld.config.txt && printf '#!/system/bin/sh\\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\\nexec \"$@\"\\n' > /kmlibs/km.sh && chmod 755 /kmlibs/km.sh && chmod 755 /kmlibs && chmod 644 /kmlibs/*.so /kmlibs/ld.config.txt && chmod 755 /kmlibs/km.sh"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
+# The credential service of the AIDL generation is disabled until these
+# properties are set in the phone's own init; a recovery runs no such
+# script, so set them before the key services are discovered and started.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "setprop vendor.gatekeeper.disable_spu true; setprop vendor.gatekeeper.is_security_level_spu 0; setprop ro.boot.slot_suffix _a; ln -sf boot_a /dev/block/by-name/boot; true"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
 # What the phone's own init runs once the system has finished starting, as
 # kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
 # starts the CPU clusters on the performance governor, which holds them at
@@ -57,7 +77,8 @@ modules = ["rfkill", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
 firmware = [
     { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
-    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", partition = "persist", path = "kiwi_v2/wlan_mac.bin" },
+    # 系统自己写的，没开过 WiFi 的手机上根本没有这个文件；驱动找不到会自己造一个地址。
+    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", path = "/mnt/vendor/persist/kiwi_v2/wlan_mac.bin", optional = true },
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
@@ -70,13 +91,12 @@ probe = "http://connect.rom.miui.com/generate_204"
 server = "https://update.miui.com/updates/miotaV3.php"
 
 # The stock build the recovery is made on: the Chinese system's
-# OS4.0.2.0 (Android 17), whose full update package on the phone maker's
-# own download server holds the recovery partition the recovery is built
-# on top of.
+# OS3.0.307.0, whose full update package on the phone maker's own download
+# server holds the recovery partition the recovery is built on top of.
 [stock]
-version = "OS4.0.2.0.XNCCNXM"
-package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.2.0.XNCCNXM/houji-ota_full-OS4.0.2.0.XNCCNXM-user-17.0-967212a3b0.zip"
-recovery = "9fbcf91f16c745f7030e56a5afa2dc7653ab5a6e5ae0ab6e8b2859a2db14cbfe"
+version = "OS3.0.307.0.WNCCNXM"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.307.0.WNCCNXM/houji-ota_full-OS3.0.307.0.WNCCNXM-user-16.0-8f4e9f2429.zip"
+recovery = "8a3362596aca1b340c7823a9b6667696b5e7cda3fbe32f910b868d16bcd90212"
 
 # qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the
 # motor's resonant frequency as the 17 Ultra's does; the click is made from
@@ -85,3 +105,14 @@ recovery = "9fbcf91f16c745f7030e56a5afa2dc7653ab5a6e5ae0ab6e8b2859a2db14cbfe"
 [haptics]
 resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
 strength = { lightest = 0.25, strongest = 0.75 }
+
+# The secure world keeps its applets in the modem partition, which the
+# key service asks for by firmware name.
+[firmware]
+partition = "modem"
+
+# The persist partition, which the phone mounts at /mnt/vendor/persist and
+# its own recovery leaves unmounted. The weaver's own files are there, and
+# the WLAN's MAC address (read directly from the mounted path above).
+[partitions]
+mounted = ["persist"]
