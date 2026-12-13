@@ -1,8 +1,8 @@
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use prost::Message;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "android")]
 pub mod boot;
@@ -99,6 +99,7 @@ pub enum SnapshotState {
 
 const METADATA: &str = "/metadata";
 const OTA_DIR: &str = "/metadata/ota";
+const OTA_IMAGES: &str = "/data/gsi/ota";
 
 /// What libsnapshot keeps in its directory on /metadata: the update's state,
 /// and the slot it was installed from, written once the new slot's
@@ -303,13 +304,33 @@ pub fn cancel_update() -> Result<()> {
     for name in [STATE, SOURCE] {
         let _ = fs::remove_file(ota.join(name));
     }
-    let images = Path::new("/data/gsi/ota");
+    let images = Path::new(OTA_IMAGES);
     if let Ok(entries) = fs::read_dir(images) {
         for entry in entries.flatten() {
             let _ = fs::remove_file(entry.path());
         }
     }
     Ok(())
+}
+
+/// Undo an update that was installed but has not merged: have the slot the
+/// update came from start next, tell the boot control the update is cancelled,
+/// and take away the snapshots and copy-on-write images the update left. User
+/// data is not touched. A source slot that cannot be read is refused before
+/// anything is changed.
+#[cfg(target_os = "android")]
+pub fn undo_update() -> Result<()> {
+    current_slot()?.context("not an A/B phone")?;
+    let update = update()?.context("there is no update to undo")?;
+    let source = update.source.context("the update does not say which slot it came from")?;
+    let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
+    let control = boot::BootControl::open(&binder, &hardware)?;
+    // Put the old slot back before taking away what the new one reads
+    // through: a failure here leaves the update as it was, not a target slot
+    // without snapshots.
+    control.set_active(source)?;
+    let _ = control.set_merge_status(MergeStatus::Cancelled);
+    cancel_update()
 }
 
 fn read_update(dir: &Path) -> Result<Update> {
@@ -404,6 +425,10 @@ pub fn standing(current: Slot) -> Result<Standing> {
         return Ok(Standing::Unknown);
     }
     let Some(snaps) = snapshots::Snapshots::lock(false)? else { return Ok(Standing::None) };
+    locked_standing(&snaps, current)
+}
+
+fn locked_standing(snaps: &snapshots::Snapshots, current: Slot) -> Result<Standing> {
     let update = snaps.update()?;
     Ok(match state_of(&update)? {
         UpdateState::None | UpdateState::Cancelled => Standing::None,
@@ -419,6 +444,100 @@ pub fn standing(current: Slot) -> Result<Standing> {
         UpdateState::MergeFailed => Standing::Failed(FailureCode::try_from(update.merge_failure_code).unwrap_or(FailureCode::Ok)),
         UpdateState::MergeNeedsReboot | UpdateState::MergeCompleted => Standing::Merged,
     })
+}
+
+/// Clear stale records and images, never cancel a live update or tear down
+/// mappings. Recheck the UI's decision under libsnapshot's exclusive lock.
+pub fn clear_update(current: Slot) -> Result<()> {
+    let mounts = skyward_block::mount::mount_ids()?;
+    for root in [METADATA, "/data"] {
+        ensure!(mounts.iter().any(|(_, path)| path == Path::new(root)), "{root} is not mounted");
+    }
+    let ota = Path::new(OTA_DIR);
+    let images = Path::new(OTA_IMAGES);
+    for (_, path) in mounts {
+        ensure!(!path.starts_with(ota) && !path.starts_with("/data/gsi"), "unexpected mount at {}", path.display());
+    }
+    for dir in [ota, &ota.join("snapshots"), Path::new("/data/gsi"), images] {
+        check_entry(dir, true)?;
+    }
+    let mut flags: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c"/metadata".as_ptr(), &mut flags) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("inspect /metadata mount flags");
+    }
+    let read_only = flags.f_flag & libc::ST_RDONLY != 0;
+    if read_only {
+        metadata_writable(true)?;
+    }
+    let result = (|| {
+        // Even orphaned images must be removed under the lock.
+        if !ota.try_exists()? {
+            if !images.try_exists()? {
+                return Ok(());
+            }
+            fs::create_dir(ota).context("create /metadata/ota for locking")?;
+        }
+        let snaps = snapshots::Snapshots::lock(true)?.context("missing /metadata/ota")?;
+        for name in [SOURCE, STATE] {
+            check_entry(&ota.join(name), false)?;
+        }
+        ensure!(matches!(locked_standing(&snaps, current)?, Standing::None | Standing::Merged), "an update is still in progress");
+        clear_files(ota, images, |name| {
+            ensure!(!snapshots::is_snapshot(name)?, "snapshot {name} is still mapped");
+            for suffix in ["-cow", "-cow-img", "-user"] {
+                let device = format!("{name}{suffix}");
+                ensure!(skyward_block::dm::status(&device)?.is_none(), "{device} is still mapped");
+            }
+            Ok(())
+        })
+    })();
+    if read_only {
+        metadata_writable(false)?;
+    }
+    result
+}
+
+// Missing entries are normal. Never follow a symlink into another directory.
+fn check_entry(path: &Path, directory: bool) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if (directory && m.is_dir()) || (!directory && m.is_file()) => Ok(()),
+        Ok(_) => bail!("unexpected file type at {}", path.display()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("inspect {}", path.display())),
+    }
+}
+
+fn clear_files(ota: &Path, images: &Path, check_unmapped: impl Fn(&str) -> Result<()>) -> Result<()> {
+    // Check every device before deleting anything. Keep the state until last
+    // so an I/O failure leaves the operation retryable.
+    let mut files = Vec::<PathBuf>::new();
+    for dir in [images, &ota.join("snapshots")] {
+        if !dir.try_exists()? {
+            continue;
+        }
+        for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+            let entry = entry?;
+            ensure!(entry.file_type()?.is_file(), "unexpected entry {}", entry.path().display());
+            let name = entry.file_name().into_string().map_err(|n| anyhow!("invalid OTA file name {n:?}"))?;
+            let partition = if dir == images {
+                let (part, suffix) = name.rsplit_once("-cow-img").with_context(|| format!("unexpected OTA image {name}"))?;
+                ensure!(!part.is_empty() && (suffix.is_empty() || suffix.starts_with('.')), "unexpected OTA image {name}");
+                part
+            } else {
+                &name
+            };
+            check_unmapped(partition)?;
+            files.push(entry.path());
+        }
+    }
+    for file in files.into_iter().chain([ota.join(SOURCE), ota.join(STATE)]) {
+        match fs::remove_file(&file) {
+            Ok(()) => (),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e).with_context(|| format!("remove {}", file.display())),
+        }
+    }
+    Ok(())
 }
 
 /// Mount /metadata writable, to merge an update, or read-only again.
@@ -502,6 +621,46 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn clearing_checks_all_mappings_before_removing_anything() {
+        let ota = scratch("clear");
+        let images = ota.join("images");
+        let records = ota.join("snapshots");
+        fs::create_dir(&images).unwrap();
+        fs::create_dir(&records).unwrap();
+        let files = [images.join("system_b-cow-img.img.0000"), records.join("vendor_b"), ota.join(SOURCE), ota.join(STATE)];
+        for path in &files {
+            fs::write(path, []).unwrap();
+        }
+        for busy in ["system_b", "vendor_b"] {
+            assert!(clear_files(&ota, &images, |name| {
+                ensure!(name != busy, "busy");
+                Ok(())
+            })
+            .is_err());
+            assert!(files.iter().all(|path| path.exists()));
+        }
+        clear_files(&ota, &images, |_| Ok(())).unwrap();
+        assert!(files.iter().all(|path| !path.exists()));
+        clear_files(&ota, &images, |_| Ok(())).unwrap();
+        fs::remove_dir_all(&ota).unwrap();
+    }
+
+    #[test]
+    fn clearing_refuses_redirected_directories_and_unexpected_files() {
+        let ota = scratch("clear-link");
+        let images = ota.join("images");
+        fs::create_dir(&images).unwrap();
+        let link = ota.join("snapshots");
+        std::os::unix::fs::symlink(&images, &link).unwrap();
+        assert!(check_entry(&link, true).is_err());
+        let other = images.join("unrelated");
+        fs::write(&other, []).unwrap();
+        assert!(clear_files(&ota, &images, |_| Ok(())).is_err());
+        assert!(other.exists());
+        fs::remove_dir_all(&ota).unwrap();
     }
 
     #[test]

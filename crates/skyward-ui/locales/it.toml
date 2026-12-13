@@ -521,6 +521,14 @@ optimizes = "Dopo l'aggiornamento il sistema si ottimizza in background, e per 1
 merging = "Unione aggiornamento"
 merging_note = "Le partizioni in super non vengono flashate finché l'unione non è terminata. L'unione prosegue anche se torni indietro."
 cant_go_back = "Dopo l'unione non si può tornare al sistema precedente all'aggiornamento."
+undo = "Annulla questo aggiornamento"
+undo_what = "Avvia lo slot precedente all’aggiornamento e rimuovi gli snapshot e le immagini lasciati. I dati utente non vengono cancellati."
+undone = "Aggiornamento annullato. Riavvia per tornare al sistema precedente."
+undo_failed = "Impossibile annullare l’aggiornamento: {why}"
+clear = "Pulisci l’ultimo aggiornamento"
+clear_what = "Rimuovi gli snapshot rimasti in /metadata/ota e le immagini COW rimaste in /data/gsi/ota. I dati utente non vengono cancellati."
+cleared = "I resti dell’ultimo aggiornamento sono stati rimossi."
+clear_failed = "Impossibile pulire i resti: {why}"
 
 [relabel]
 rules_unread = "Impossibile leggere le regole SELinux del sistema: {why}"
@@ -566,6 +574,14 @@ held = "Screenshot conservato. Andrà nella galleria dopo la decriptazione"
 failed = "Impossibile salvare lo screenshot: {why}"
 not_kept = "Impossibile spostare nella galleria gli screenshot conservati: {why}"
 
+[ksu]
+enabled = "Modulo attivato"
+disabled = "Modulo disattivato"
+failed = "Impossibile modificare lo stato del modulo: {why}"
+empty = "Nessun modulo installato trovato"
+note = "Le modifiche avranno effetto al prossimo avvio del sistema"
+unreadable = "Impossibile leggere l’elenco dei moduli"
+
 [confirm]
 install = "Scorri per installare"
 repair = "Scorri per riparare"
@@ -584,6 +600,8 @@ reset_all = "Scorri per cancellare tutti i dati"
 delete = "Scorri per eliminare"
 install_and_wipe = "Scorri per installare e cancellare"
 merge = "Scorri per unire"
+undo_update = "Scorri per annullare l’aggiornamento"
+clear_update = "Scorri per pulire"
 fix = "Scorri per correggere"
 switch_and_reboot = "Scorri per cambiare e riavviare"
 remove = "Scorri per rimuovere"
@@ -615,6 +633,7 @@ mount = "Monta"
 wipe = "Cancella dati"
 relabel = "Correggi contesti SELinux"
 filesystems = "File system"
+ksu = "Moduli KernelSU"
 
 [home]
 tap_to_see_why = "Tocca per vedere il motivo"

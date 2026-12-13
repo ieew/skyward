@@ -518,6 +518,14 @@ optimizes = "Güncellemeden sonra sistem arka planda kendini optimize eder; tele
 merging = "Birleştirme"
 merging_note = "Birleştirme bitene kadar super içindeki bölümler flashlanmaz. Geri döndükten sonra birleştirme devam eder."
 cant_go_back = "Birleştirildikten sonra güncelleme öncesindeki sisteme dönülemez."
+undo = "Bu güncellemeyi geri al"
+undo_what = "Güncellemeden önceki yuvayı başlat ve bu güncellemenin bıraktığı anlık görüntüleri ve imajları kaldır. Kullanıcı verileri silinmez."
+undone = "Güncelleme geri alındı. Önceki sisteme dönmek için yeniden başlatın."
+undo_failed = "Güncelleme geri alınamadı: {why}"
+clear = "Son güncellemeyi temizle"
+clear_what = "/metadata/ota içinde kalan anlık görüntüleri ve /data/gsi/ota içinde kalan COW imajlarını kaldır. Kullanıcı verileri silinmez."
+cleared = "Son güncellemenin kalıntıları kaldırıldı."
+clear_failed = "Güncelleme kalıntıları temizlenemedi: {why}"
 
 [relabel]
 rules_unread = "Sistemin SELinux kuralları okunamadı: {why}"
@@ -561,6 +569,14 @@ held = "Ekran görüntüsü saklandı. Şifre çözülünce galeriye eklenir"
 failed = "Ekran görüntüsü kaydedilemedi: {why}"
 not_kept = "Saklanan ekran görüntüleri galeriye eklenemedi: {why}"
 
+[ksu]
+enabled = "Modül etkinleştirildi"
+disabled = "Modül devre dışı bırakıldı"
+failed = "Modül durumu değiştirilemedi: {why}"
+empty = "Yüklü modül bulunamadı"
+note = "Değişiklikler sistem bir sonraki kez başlatıldığında geçerli olur"
+unreadable = "Modül listesi okunamadı"
+
 [confirm]
 install = "Yüklemek için kaydırın"
 repair = "Onarmak için kaydırın"
@@ -579,6 +595,8 @@ reset_all = "Tüm verileri temizlemek için kaydırın"
 delete = "Silmek için kaydırın"
 install_and_wipe = "Yükleyip temizlemek için kaydırın"
 merge = "Birleştirmek için kaydırın"
+undo_update = "Güncellemeyi geri almak için kaydırın"
+clear_update = "Temizlemek için kaydır"
 fix = "Düzeltmek için kaydırın"
 switch_and_reboot = "Geçip yeniden başlatmak için kaydırın"
 remove = "Kaldırmak için kaydırın"
@@ -610,6 +628,7 @@ mount = "Bağla"
 wipe = "Verileri temizle"
 relabel = "SELinux bağlamlarını düzelt"
 filesystems = "Dosya sistemleri"
+ksu = "KernelSU modülleri"
 
 [home]
 tap_to_see_why = "Nedenini görmek için dokunun"

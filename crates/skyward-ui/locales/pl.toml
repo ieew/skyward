@@ -524,6 +524,14 @@ optimizes = "Po aktualizacji system optymalizuje się w tle, a telefon może prz
 merging = "Scalanie"
 merging_note = "Partycje w super nie są flashowane do zakończenia scalania. Po wyjściu z tej strony scalanie trwa dalej."
 cant_go_back = "Po scaleniu nie da się wrócić do systemu sprzed aktualizacji."
+undo = "Cofnij tę aktualizację"
+undo_what = "Uruchom slot sprzed aktualizacji i usuń pozostawione przez nią migawki i obrazy. Dane użytkownika nie są usuwane."
+undone = "Aktualizacja cofnięta. Uruchom ponownie, aby wrócić do poprzedniego systemu."
+undo_failed = "Nie udało się cofnąć aktualizacji: {why}"
+clear = "Wyczyść ostatnią aktualizację"
+clear_what = "Usuń pozostałe migawki w /metadata/ota i obrazy COW w /data/gsi/ota. Dane użytkownika nie są usuwane."
+cleared = "Pozostałości ostatniej aktualizacji usunięto."
+clear_failed = "Nie udało się wyczyścić pozostałości: {why}"
 
 [relabel]
 rules_unread = "Nie udało się odczytać reguł SELinux systemu: {why}"
@@ -571,6 +579,14 @@ held = "Zrzut ekranu zachowano. Trafi do galerii po odszyfrowaniu"
 failed = "Nie udało się zapisać zrzutu ekranu: {why}"
 not_kept = "Zachowane zrzuty ekranu nie trafiły do galerii: {why}"
 
+[ksu]
+enabled = "Moduł włączony"
+disabled = "Moduł wyłączony"
+failed = "Nie udało się zmienić stanu modułu: {why}"
+empty = "Nie znaleziono zainstalowanych modułów"
+note = "Zmiany zostaną zastosowane przy następnym uruchomieniu systemu"
+unreadable = "Nie udało się odczytać listy modułów"
+
 [confirm]
 install = "Przesuń, aby zainstalować"
 repair = "Przesuń, aby naprawić"
@@ -589,6 +605,8 @@ reset_all = "Przesuń: wyczyść wszystkie dane"
 delete = "Przesuń, aby usunąć"
 install_and_wipe = "Przesuń: zainstaluj i wyczyść"
 merge = "Przesuń, aby scalić"
+undo_update = "Przesuń, aby cofnąć aktualizację"
+clear_update = "Przesuń, aby wyczyścić"
 fix = "Przesuń, aby naprawić"
 switch_and_reboot = "Przesuń: przełącz i zrestartuj"
 remove = "Przesuń, aby usunąć"
@@ -620,6 +638,7 @@ mount = "Montowanie"
 wipe = "Czyszczenie danych"
 relabel = "Konteksty SELinux"
 filesystems = "Systemy plików"
+ksu = "Moduły KernelSU"
 
 [home]
 tap_to_see_why = "Kliknij, aby poznać powód"

@@ -518,6 +518,14 @@ optimizes = "Sau khi cập nhật, hệ thống tự tối ưu hóa trong nền,
 merging = "Hợp nhất"
 merging_note = "Phân vùng trong super chỉ được flash sau khi hợp nhất xong. Việc hợp nhất vẫn tiếp tục sau khi quay lại."
 cant_go_back = "Sau khi hợp nhất, không thể trở về hệ thống trước bản cập nhật."
+undo = "Hoàn tác bản cập nhật này"
+undo_what = "Khởi động slot trước khi cập nhật và xóa các snapshot cùng image mà bản cập nhật để lại. Dữ liệu người dùng không bị xóa."
+undone = "Đã hoàn tác cập nhật. Khởi động lại để quay về hệ thống trước đó."
+undo_failed = "Không thể hoàn tác cập nhật: {why}"
+clear = "Xóa bản cập nhật gần nhất"
+clear_what = "Xóa các snapshot còn lại trong /metadata/ota và image COW còn lại trong /data/gsi/ota. Dữ liệu người dùng không bị xóa."
+cleared = "Đã xóa phần còn lại của bản cập nhật gần nhất."
+clear_failed = "Không thể xóa phần còn lại: {why}"
 
 [relabel]
 rules_unread = "Không đọc được quy tắc SELinux của hệ thống: {why}"
@@ -561,6 +569,14 @@ held = "Đã giữ ảnh chụp màn hình. Ảnh sẽ vào thư viện sau khi 
 failed = "Không lưu được ảnh chụp màn hình: {why}"
 not_kept = "Không đưa được ảnh chụp màn hình đã giữ vào thư viện: {why}"
 
+[ksu]
+enabled = "Đã bật mô-đun"
+disabled = "Đã tắt mô-đun"
+failed = "Không thể thay đổi trạng thái mô-đun: {why}"
+empty = "Không tìm thấy mô-đun nào đã cài đặt"
+note = "Thay đổi sẽ có hiệu lực vào lần khởi động hệ thống tiếp theo"
+unreadable = "Không thể đọc danh sách mô-đun"
+
 [confirm]
 install = "Trượt để cài"
 repair = "Trượt để sửa"
@@ -579,6 +595,8 @@ reset_all = "Trượt để xóa toàn bộ dữ liệu"
 delete = "Trượt để xóa"
 install_and_wipe = "Trượt để cài và xóa"
 merge = "Trượt để hợp nhất"
+undo_update = "Trượt để hoàn tác cập nhật"
+clear_update = "Trượt để xóa"
 fix = "Trượt để sửa"
 switch_and_reboot = "Trượt để chuyển và khởi động lại"
 remove = "Trượt để gỡ"
@@ -610,6 +628,7 @@ mount = "Gắn kết"
 wipe = "Xóa dữ liệu"
 relabel = "Sửa ngữ cảnh SELinux"
 filesystems = "Hệ thống tệp"
+ksu = "Mô-đun KernelSU"
 
 [home]
 tap_to_see_why = "Nhấn để xem lý do"

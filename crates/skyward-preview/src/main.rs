@@ -643,7 +643,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 236] = [
+    let pages: [PageShot; 238] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -819,6 +819,17 @@ fn main() -> Result<()> {
             app.state.backup_job = job(true, Vec::new(), None, Some(BackupEnd::Refused(older)))
         }),
         ("49-advanced-light", Screen::Advanced, false, &|_| {}),
+        ("49-clear-update-light", Screen::ClearUpdate, false, &|app| {
+            app.state.data = Data::Open;
+            app.set_update(Standing::None);
+        }),
+        ("49-ksu-light", Screen::Ksu, false, &|app| {
+            app.state.data = Data::Open;
+            app.set_ksu(Ok(vec![
+                skyward_systems::ksu::Ksu { id: "audio_tools".into(), name: "Audio Tools".into(), version: "v1.2".into(), enabled: true },
+                skyward_systems::ksu::Ksu { id: "font_pack".into(), name: "字体包".into(), version: "v3.0".into(), enabled: false },
+            ]));
+        }),
         ("50-files-light", Screen::Files, false, &|app| app.set_files("/".into(), Ok(sample_root()), LISTED)),
         ("51-files-dark", Screen::Files, true, &|app| app.set_files("/".into(), Ok(sample_root()), LISTED)),
         ("52-file-info-light", Screen::FileInfo, false, &|app| app.state.file = sample_root().into_iter().find(|e| e.name == "init.environ.rc")),

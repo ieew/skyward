@@ -2937,6 +2937,19 @@ impl Pages<'_> {
             }
             Effect::Cancel => self.cancel_install(now)?,
             Effect::ReadMounts => self.app.set_mounts(self.mounts()),
+            Effect::ReadKsu => {
+                self.app.set_ksu(skyward_systems::ksu::modules().map_err(|e| format!("{e:#}")));
+            }
+            Effect::SetKsu { id, enabled } => {
+                let l = self.app.state.lang;
+                let said = match skyward_systems::ksu::set_enabled(&id, enabled) {
+                    Ok(()) if enabled => skyward_ui::fmt::ksu_enabled(l),
+                    Ok(()) => skyward_ui::fmt::ksu_disabled(l),
+                    Err(e) => skyward_ui::fmt::ksu_failed(l, &format!("{e:#}")),
+                };
+                self.app.set_ksu(skyward_systems::ksu::modules().map_err(|e| format!("{e:#}")));
+                self.app.report(&said, now);
+            }
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
@@ -2997,10 +3010,10 @@ impl Pages<'_> {
             }
             Effect::StopBackup => self.backuper.as_ref().context("there is no backup or restore to stop")?.stop(),
             Effect::ReadUpdate => {
-                let slot = self.info.slot.context("only an A/B phone has an update to merge")?;
                 // A merge followed tells where it stands itself.
                 if self.merger.is_none() {
-                    self.app.set_update(skyward_vab::standing(slot)?);
+                    let standing = self.info.slot.and_then(|slot| skyward_vab::standing(slot).ok());
+                    self.app.set_update(standing.unwrap_or(Standing::Unknown));
                 }
                 // An update in the other slot starts with that slot,
                 // which a system's updater may not have set yet.
@@ -3011,6 +3024,34 @@ impl Pages<'_> {
                 let slot = self.info.slot.context("only an A/B phone merges an update")?;
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
+            }
+            Effect::UndoUpdate => {
+                let l = self.app.state.lang;
+                match skyward_vab::undo_update() {
+                    Ok(()) => {
+                        skyward_sys::kmsg("the update was undone, and the slot it came from starts next")?;
+                        if let Some(slot) = self.info.slot {
+                            self.app.set_update(skyward_vab::standing(slot)?);
+                        }
+                        self.app.set_boot_slots(read_slots());
+                        self.app.report(&skyward_ui::fmt::undo_update_done(l), now);
+                    }
+                    Err(e) => self.app.report(&skyward_ui::fmt::undo_update_failed(l, &format!("{e:#}")), now),
+                }
+            }
+            Effect::ClearUpdate => {
+                let l = self.app.state.lang;
+                let clear = self.info.slot.context("not an A/B phone").and_then(skyward_vab::clear_update);
+                match clear {
+                    Ok(()) => {
+                        skyward_sys::kmsg("what the last update left on /metadata and /data was removed")?;
+                        if let Some(slot) = self.info.slot {
+                            self.app.set_update(skyward_vab::standing(slot).unwrap_or(Standing::Unknown));
+                        }
+                        self.app.report(&skyward_ui::fmt::update_cleared(l), now);
+                    }
+                    Err(e) => self.app.report(&skyward_ui::fmt::update_clear_failed(l, &format!("{e:#}")), now),
+                }
             }
             Effect::Wlan(on) => {
                 if !on {

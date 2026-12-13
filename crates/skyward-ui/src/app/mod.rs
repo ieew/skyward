@@ -104,6 +104,7 @@ pub enum Screen {
     FactoryReset,
     /// Mounting and unmounting the slot's partitions.
     Mount,
+    Ksu,
     Install,
     /// A place's folders and the files in them that can be installed, to
     /// choose one.
@@ -131,6 +132,7 @@ pub enum Screen {
     BackupJob,
     /// Tools for the experienced: files, a terminal, the logs.
     Advanced,
+    ClearUpdate,
     Files,
     /// One file, and what can be done with it.
     FileInfo,
@@ -252,6 +254,12 @@ pub enum Confirm {
     RunScript,
     /// Merge the update that waits in the slot the phone runs from.
     Merge,
+    /// Undo an update that was installed but has not merged, and have the
+    /// slot it came from start next.
+    UndoUpdate,
+    /// Remove what an update that is not in flight left on /metadata and
+    /// /data.
+    ClearUpdate,
     /// Give the data partition's files the SELinux labels the installed
     /// system's rules give them.
     Relabel,
@@ -264,6 +272,19 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+}
+
+pub fn can_clear_update(standing: &Standing) -> bool {
+    matches!(standing, Standing::None | Standing::Merged)
+}
+
+/// Whether an update can still be undone: it was written, or is being
+/// written, and has not merged into the slot the phone runs from.
+pub fn can_undo_update(standing: &Standing) -> bool {
+    matches!(
+        standing,
+        Standing::Writing | Standing::Installed(_) | Standing::Waiting | Standing::Compressed | Standing::Merging(_) | Standing::Failed(_)
+    )
 }
 
 /// What a control does when touched.
@@ -288,6 +309,8 @@ pub enum Action {
     Slider(Slider),
     /// Mount or unmount the mount page's partition at this index.
     MountToggle(usize),
+    /// Toggle the installed module at this row.
+    ToggleKsu(usize),
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -549,6 +572,9 @@ pub enum Effect {
     Cancel,
     /// Read the slot's partitions for the mount page, which has just opened.
     ReadMounts,
+    /// Read installed KernelSU modules and their disable markers.
+    ReadKsu,
+    SetKsu { id: String, enabled: bool },
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,
@@ -718,6 +744,12 @@ pub enum Effect {
     /// Merge the update that waits in the slot the phone runs from,
     /// telling how it goes with [`App::set_update`].
     Merge,
+    /// Undo an update that was installed but has not merged, telling how it
+    /// went with [`App::report`].
+    UndoUpdate,
+    /// Remove what an update that is not in flight left behind, telling how
+    /// it went with [`App::report`].
+    ClearUpdate,
 }
 
 enum Drag {

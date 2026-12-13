@@ -515,6 +515,14 @@ optimizes = "更新後，系統會在背景進行一系列最佳化，期間可�
 merging = "更新合併"
 merging_note = "合併完成前，暫不刷寫 super 中的分割區。返回後將繼續合併。"
 cant_go_back = "合併後無法回到更新前的系統。"
+undo = "撤銷本次更新"
+undo_what = "讓更新前的槽位重新作為下次啟動系統，並清除本次更新留下的快照和映像檔。使用者資料不會被刪除。"
+undone = "已撤銷本次更新。重新啟動後將回到更新前的系統。"
+undo_failed = "撤銷更新失敗：{why}"
+clear = "清除上次安裝的更新"
+clear_what = "刪除 /metadata/ota 中殘留的快照記錄，以及 /data/gsi/ota 中殘留的 COW 映像。不會刪除使用者資料。"
+cleared = "已清除上次安裝的更新殘留。"
+clear_failed = "清除更新殘留失敗：{why}"
 
 [relabel]
 rules_unread = "無法讀取系統的 SELinux 規則：{why}"
@@ -556,6 +564,14 @@ held = "截圖已暫存，解密後存入相簿"
 failed = "截圖儲存失敗：{why}"
 not_kept = "暫存的截圖未能存入相簿：{why}"
 
+[ksu]
+enabled = "模組已啟用"
+disabled = "模組已停用"
+failed = "未能切換模組狀態：{why}"
+empty = "找不到已安裝的模組"
+note = "開關設定會在下次啟動系統時生效"
+unreadable = "無法讀取模組清單"
+
 [confirm]
 install = "滑動以安裝"
 repair = "滑動以修復"
@@ -574,6 +590,8 @@ reset_all = "滑動以清除全部資料"
 delete = "滑動以刪除"
 install_and_wipe = "滑動以安裝並清除"
 merge = "滑動以合併"
+undo_update = "滑動以撤銷更新"
+clear_update = "滑動以清除"
 fix = "滑動以修復"
 switch_and_reboot = "滑動以切換並重新啟動"
 remove = "滑動以刪除"
@@ -605,6 +623,7 @@ mount = "掛載"
 wipe = "清除資料"
 relabel = "修復 SELinux 上下文"
 filesystems = "檔案系統"
+ksu = "KernelSU 模組"
 
 [home]
 tap_to_see_why = "點按查看原因"

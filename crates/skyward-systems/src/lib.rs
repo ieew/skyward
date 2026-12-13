@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 pub mod boot;
 pub mod install;
+pub mod ksu;
 pub mod package;
 pub mod state;
 pub mod store;

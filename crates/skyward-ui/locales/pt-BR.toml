@@ -521,6 +521,14 @@ optimizes = "Depois da atualização, o sistema se otimiza em segundo plano, e o
 merging = "Mesclagem"
 merging_note = "As partições em super não são flashadas até o fim da mesclagem. A mesclagem continua depois que você voltar."
 cant_go_back = "Depois da mesclagem, não é possível voltar ao sistema anterior à atualização."
+undo = "Desfazer esta atualização"
+undo_what = "Iniciar o slot anterior à atualização e remover os snapshots e imagens que ela deixou. Os dados do usuário não são apagados."
+undone = "Atualização desfeita. Reinicie para voltar ao sistema anterior."
+undo_failed = "Não foi possível desfazer a atualização: {why}"
+clear = "Limpar a última atualização"
+clear_what = "Remover os snapshots deixados em /metadata/ota e as imagens COW deixadas em /data/gsi/ota. Os dados do usuário não são apagados."
+cleared = "Os restos da última atualização foram removidos."
+clear_failed = "Não foi possível limpar os restos: {why}"
 
 [relabel]
 rules_unread = "Falha ao ler as regras SELinux do sistema: {why}"
@@ -566,6 +574,14 @@ held = "Captura de tela guardada. Ela vai para a galeria após a descriptografia
 failed = "Falha ao salvar a captura de tela: {why}"
 not_kept = "As capturas de tela guardadas não foram para a galeria: {why}"
 
+[ksu]
+enabled = "Módulo ativado"
+disabled = "Módulo desativado"
+failed = "Não foi possível alterar o estado do módulo: {why}"
+empty = "Nenhum módulo instalado encontrado"
+note = "As alterações entrarão em vigor na próxima inicialização do sistema"
+unreadable = "Não foi possível ler a lista de módulos"
+
 [confirm]
 install = "Deslize para instalar"
 repair = "Deslize para reparar"
@@ -584,6 +600,8 @@ reset_all = "Deslize para limpar todos os dados"
 delete = "Deslize para excluir"
 install_and_wipe = "Deslize para instalar e limpar"
 merge = "Deslize para mesclar"
+undo_update = "Deslize para desfazer a atualização"
+clear_update = "Deslize para limpar"
 fix = "Deslize para corrigir"
 switch_and_reboot = "Deslize para trocar e reiniciar"
 remove = "Deslize para remover"
@@ -615,6 +633,7 @@ mount = "Montar"
 wipe = "Limpar dados"
 relabel = "Corrigir contextos SELinux"
 filesystems = "Sistemas de arquivos"
+ksu = "Módulos do KernelSU"
 
 [home]
 tap_to_see_why = "Toque para ver o motivo"

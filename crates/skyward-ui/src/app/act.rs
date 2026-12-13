@@ -111,6 +111,11 @@ impl App {
                     _ => {}
                 }
             }
+            Action::ToggleKsu(i) => {
+                if self.state.data.storage_open() && let Some(m) = self.state.ksu.as_ref().ok().and_then(|ms| ms.get(i)) {
+                    return vec![Effect::SetKsu { id: m.id.clone(), enabled: !m.enabled }];
+                }
+            }
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();
@@ -967,6 +972,16 @@ impl App {
                     self.state.update = Standing::Merging(0.0);
                     self.refresh();
                     fx.push(Effect::Merge);
+                }
+            }
+            Confirm::UndoUpdate => {
+                if can_undo_update(&self.state.update) {
+                    fx.push(Effect::UndoUpdate);
+                }
+            }
+            Confirm::ClearUpdate => {
+                if can_clear_update(&self.state.update) && matches!(self.state.data, Data::Open | Data::Locked { .. }) {
+                    fx.push(Effect::ClearUpdate);
                 }
             }
             Confirm::DeleteEntry => fx.push(Effect::Delete(vec![self.entry_path()])),

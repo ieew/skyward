@@ -142,6 +142,8 @@ pub struct State {
     /// The slot picked on the slot page to start next; with none picked,
     /// the page shows the one the boot control starts next.
     pub next_slot: Option<Slot>,
+    /// Installed modules, or why their directory could not be read.
+    pub ksu: Result<Vec<skyward_systems::ksu::Ksu>, String>,
     /// The phone has what a second system needs: boot and init_boot
     /// partitions in both slots, which a switch writes, and recovery
     /// partitions apart from them, which keep Skyward through it.
@@ -329,6 +331,7 @@ impl Default for State {
             logs_to: 0,
             boot_slots: None,
             next_slot: None,
+            ksu: Ok(Vec::new()),
             dual_boot: false,
             systems: None,
             system_pick: None,

@@ -602,6 +602,14 @@ optimizes = "After the update the system optimizes itself in the background, and
 merging = "Merging"
 merging_note = "Partitions in super aren't flashed until it merges. Merging goes on after going back."
 cant_go_back = "Once merged, the system from before the update can't come back."
+undo = "Undo this update"
+undo_what = "Have the slot from before the update start next, and remove the snapshots and images this update left. User data is not erased."
+undone = "Update undone. Restart to return to the system from before it."
+undo_failed = "Couldn't undo the update: {why}"
+clear = "Clear the last update"
+clear_what = "Remove the snapshot records left in /metadata/ota and the copy-on-write images left in /data/gsi/ota. User data is not erased."
+cleared = "The last update's leftovers were removed."
+clear_failed = "Couldn't clear the update leftovers: {why}"
 
 [relabel]
 rules_unread = "Couldn't read the system's SELinux rules: {why}"
@@ -646,6 +654,14 @@ failed = "Couldn't save the screenshot: {why}"
 not_kept = "Kept screenshots couldn't go to the gallery: {why}"
 
 # The swipe-to-confirm controls.
+[ksu]
+enabled = "Module enabled"
+disabled = "Module disabled"
+failed = "Couldn't change the module state: {why}"
+empty = "No installed modules found"
+note = "Changes take effect the next time the system starts"
+unreadable = "Couldn't read the module list"
+
 [confirm]
 install = "Slide to install"
 repair = "Slide to repair"
@@ -664,6 +680,8 @@ reset_all = "Slide to wipe all data"
 delete = "Slide to delete"
 install_and_wipe = "Slide to install and wipe"
 merge = "Slide to merge"
+undo_update = "Slide to undo the update"
+clear_update = "Slide to clear"
 fix = "Slide to fix"
 switch_and_reboot = "Slide to switch and reboot"
 remove = "Slide to remove"
@@ -697,6 +715,7 @@ mount = "Mount"
 wipe = "Wipe data"
 relabel = "Fix SELinux contexts"
 filesystems = "Filesystems"
+ksu = "KernelSU modules"
 
 [home]
 # Under the word that the second system did not start.

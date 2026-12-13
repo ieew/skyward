@@ -90,6 +90,13 @@ impl App {
         self.open(Screen::Systems);
     }
 
+    pub fn set_ksu(&mut self, ksu: Result<Vec<skyward_systems::ksu::Ksu>, String>) {
+        if self.state.ksu != ksu {
+            self.state.ksu = ksu;
+            self.refresh();
+        }
+    }
+
     /// Where the update stands, as the runtime read it or a merge has come.
     pub fn set_update(&mut self, standing: Standing) {
         if self.state.update != standing {
@@ -103,6 +110,42 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::testing::*;
+
+    #[test]
+    fn module_switches_target_the_selected_directory_not_the_display_name() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Ksu)), vec![Effect::ReadKsu]);
+        assert!(app.frame(&f, &i).hits.is_empty());
+        let module = |id: &str, enabled| skyward_systems::ksu::Ksu {
+            id: id.into(), name: "Example".into(), version: "v1".into(), enabled,
+        };
+        app.set_ksu(Ok(vec![module("first", true), module("second", false)]));
+        assert_eq!(tap(&mut app, &f, &i, Action::ToggleKsu(1)), vec![Effect::SetKsu { id: "second".into(), enabled: true }]);
+        assert_eq!(tap(&mut app, &f, &i, Action::ToggleKsu(0)), vec![Effect::SetKsu { id: "first".into(), enabled: false }]);
+        app.set_ksu(Err("unreadable".into()));
+        assert!(app.frame(&f, &i).hits.is_empty());
+    }
+
+    #[test]
+    fn clearing_leftovers_has_its_own_page_and_one_guarded_swipe() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        app.state.data = Data::Closed;
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Confirm(Confirm::ClearUpdate)));
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::ClearUpdate)), vec![Effect::ReadUpdate]);
+        app.set_update(Standing::None);
+        assert!(app.frame(&f, &i).hits.is_empty());
+        app.state.data = Data::Open;
+        for state in [Standing::Unknown, Standing::Writing, Standing::Waiting, Standing::Merging(0.5), Standing::Compressed] {
+            app.set_update(state);
+            assert!(app.frame(&f, &i).hits.is_empty());
+        }
+        app.set_update(Standing::Merged);
+        assert_eq!(app.frame(&f, &i).hits.len(), 1);
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::ClearUpdate), vec![Effect::ClearUpdate]);
+    }
 
     #[test]
     fn an_update_waiting_in_the_slot_merges_with_a_swipe_and_shows_how_far_it_has_come() {

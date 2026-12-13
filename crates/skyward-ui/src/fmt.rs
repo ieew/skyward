@@ -1155,6 +1155,34 @@ pub fn merge_failed(l: Lang, why: &str) -> String {
     texts::update::merge_failed(l, why)
 }
 
+pub fn undo_update_done(l: Lang) -> String {
+    l.pick(texts::update::UNDONE).into()
+}
+
+pub fn undo_update_failed(l: Lang, why: &str) -> String {
+    texts::update::undo_failed(l, why)
+}
+
+pub fn update_cleared(l: Lang) -> String {
+    l.pick(texts::update::CLEARED).into()
+}
+
+pub fn update_clear_failed(l: Lang, why: &str) -> String {
+    texts::update::clear_failed(l, why)
+}
+
+pub fn ksu_enabled(l: Lang) -> String {
+    l.pick(texts::ksu::ENABLED).into()
+}
+
+pub fn ksu_disabled(l: Lang) -> String {
+    l.pick(texts::ksu::DISABLED).into()
+}
+
+pub fn ksu_failed(l: Lang, why: &str) -> String {
+    texts::ksu::failed(l, why)
+}
+
 /// What work that takes a program of the installed system's `base`
 /// partition asks while that partition is not mounted.
 pub fn mount_first(l: Lang, base: &str) -> String {

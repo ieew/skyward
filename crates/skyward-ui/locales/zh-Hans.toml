@@ -515,6 +515,14 @@ optimizes = "更新后，系统会在后台进行一系列优化，期间可能�
 merging = "更新合并"
 merging_note = "合并完成前，暂不刷写 super 中的分区。返回后将继续合并。"
 cant_go_back = "合并后无法回到更新前的系统。"
+undo = "撤销本次更新"
+undo_what = "让更新前的槽位重新作为下次启动系统，并清除本次更新留下的快照和镜像。用户数据不会被删除。"
+undone = "已撤销本次更新。重启后将回到更新前的系统。"
+undo_failed = "撤销更新失败：{why}"
+clear = "清除上次更新残留"
+clear_what = "清除上次安装更新时留下的快照记录和临时镜像。此操作不会回退系统版本，也不会删除用户数据。"
+cleared = "已清除上次更新残留。"
+clear_failed = "清除更新残留失败：{why}"
 
 [relabel]
 rules_unread = "未能读取系统的 SELinux 规则：{why}"
@@ -556,6 +564,14 @@ held = "截图已暂存，解密后存入相册"
 failed = "截图保存失败：{why}"
 not_kept = "暂存的截图未能存入相册：{why}"
 
+[ksu]
+enabled = "模块已启用"
+disabled = "模块已停用"
+failed = "未能切换模块状态：{why}"
+empty = "未找到已安装的模块"
+note = "开关在下次启动系统时生效"
+unreadable = "无法读取模块列表"
+
 [confirm]
 install = "滑动以安装"
 repair = "滑动以修复"
@@ -574,6 +590,8 @@ reset_all = "滑动以清除全部数据"
 delete = "滑动以删除"
 install_and_wipe = "滑动以安装并清除"
 merge = "滑动以合并"
+undo_update = "滑动以撤销更新"
+clear_update = "滑动以清除残留"
 fix = "滑动以修复"
 switch_and_reboot = "滑动以切换并重启"
 remove = "滑动以删除"
@@ -605,6 +623,7 @@ mount = "挂载"
 wipe = "清除数据"
 relabel = "修复 SELinux 上下文"
 filesystems = "文件系统"
+ksu = "KernelSU 模块"
 
 [home]
 tap_to_see_why = "点按查看原因"

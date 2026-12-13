@@ -3,7 +3,7 @@ use crate::app::{
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
-    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
+    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, can_undo_update, installs, listed, slider_place, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -72,6 +72,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Wipe => wipe(cx),
         Screen::FactoryReset => reset(cx),
         Screen::Mount => mount(cx),
+        Screen::Ksu => ksu(cx),
+        Screen::ClearUpdate => clear_update(cx),
         Screen::Install => install(cx),
         Screen::Choose(place) => choose(cx, place),
         Screen::Installing => installing(cx),
@@ -154,6 +156,8 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::InstallWipe => (confirm::INSTALL_AND_WIPE, true),
         Confirm::RunScript => (confirm::INSTALL, true),
         Confirm::Merge => (confirm::MERGE, true),
+        Confirm::UndoUpdate => (confirm::UNDO_UPDATE, true),
+        Confirm::ClearUpdate => (confirm::CLEAR_UPDATE, true),
         Confirm::Relabel => (confirm::FIX, true),
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
@@ -293,6 +297,10 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     if let Some(w) = &cx.state.wlan {
         rows.push(Row::new(l.pick(texts::page::WLAN)).icon(BLUE, Icon::Wlan).trail(Trail::Value(fmt::wlan_value(l, w))));
         opens.push(Action::Open(Screen::Wlan));
+    }
+    if cx.state.data.storage_open() {
+        rows.push(Row::new(l.pick(texts::page::KSU)).icon(ORANGE, Icon::Shield));
+        opens.push(Action::Open(Screen::Ksu));
     }
     let starts = systems_value(cx);
     if cx.state.offers(Screen::Systems) {
@@ -478,6 +486,43 @@ pub fn screen_off(cx: &Ctx) -> Frame {
         widgets::footnote(&mut c, t, f, y, l.pick(texts::screen_off::STAYS_ON));
     }
     Frame::new(t, c, hits(&times.rows, &picks), l.pick(texts::page::SCREEN_TIMEOUT), top)
+}
+
+fn ksu(cx: &Ctx) -> Frame {
+    use texts::ksu as said;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let title = l.pick(texts::page::KSU);
+    let modules = match &s.ksu {
+        Ok(ms) if !ms.is_empty() => ms,
+        result => {
+            let mut c = long_page(cx);
+            let label = if result.is_err() { said::UNREADABLE } else { said::EMPTY };
+            let mut y = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(label)).trail(Trail::None)]).bottom;
+            if let Err(why) = result {
+                y = widgets::footnote(&mut c, t, f, y, why);
+            }
+            return Frame::new(t, fit(c, t, y), Vec::new(), title, top);
+        }
+    };
+    let details: Vec<_> = modules.iter().map(|m| {
+        if m.version.is_empty() { m.id.clone() } else { format!("{} · {}", m.id, m.version) }
+    }).collect();
+    let rows: Vec<_> = modules.iter().zip(&details).map(|(m, detail)| {
+        Row::new(&m.name).subtitle(detail).trail(Trail::Switch(m.enabled))
+    }).collect();
+    let draw = |c: &mut Canvas| {
+        let y = widgets::footnote(c, t, f, top, l.pick(said::NOTE));
+        widgets::list(c, t, f, y + t.m.card_gap, &rows)
+    };
+    let mut c = long_page(cx);
+    let mut list = draw(&mut c);
+    if fitted(t, list.bottom) > t.m.h * 3 {
+        c = sheet(cx, fitted(t, list.bottom), t.pal.bg);
+        list = draw(&mut c);
+    }
+    let out = list.rows.into_iter().enumerate().map(|(i, rect)| Hit { rect, action: Action::ToggleKsu(i) }).collect();
+    Frame::new(t, fit(c, t, list.bottom), out, title, top)
 }
 
 /// Mount manager: the slot's partitions, each with a switch to mount it
@@ -2337,26 +2382,75 @@ pub fn backup_job(cx: &Ctx) -> Frame {
 
 /// Tools for the experienced.
 pub fn advanced(cx: &Ctx) -> Frame {
-    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
-    let mut c = page(cx);
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
     let top = t.m.content_top;
-    let tools = widgets::list(&mut c, t, f, top, &[
+    let rows = [
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
-    ]);
-    let out = hits(&tools.rows, &[
+        Row::new(l.pick(texts::update::CLEAR)).icon(ORANGE, Icon::Layers),
+    ];
+    let actions = [
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Logs),
         Action::Open(Screen::Update),
-    ]);
-    Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+        Action::Open(Screen::ClearUpdate),
+    ];
+    let tools = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&tools.rows, &actions));
+    let mut y = tools.bottom;
+    if can_undo_update(&s.update) {
+        y = widgets::section(&mut c, t, f, y, l.pick(texts::update::UNDO));
+        y = widgets::paragraph(&mut c, t, f, y, l.pick(texts::update::UNDO_WHAT));
+        let (label, danger) = confirm_label(Confirm::UndoUpdate, s);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::UndoUpdate) });
+        y = track.y + track.h;
+    }
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::ADVANCED), top)
+}
+
+/// Only leftover snapshots may be removed, not ones an update still needs.
+pub fn clear_update(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let mut y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::update::CLEAR_WHAT));
+    if let Standing::Merging(done) = s.update {
+        let share = done as f32;
+        let detail = texts::common::share_done(l, percent(share));
+        y = widgets::progress_card(&mut c, t, f, y + t.m.card_gap, l.pick(texts::snapshot::MERGING), &detail, Some(share));
+    } else if !crate::app::can_clear_update(&s.update) {
+        let next = s.boot_slots.as_ref().and_then(|slots| slots.as_ref().ok()).map(|slots| slots.active);
+        let (title, detail) = fmt::update(l, &s.update, next);
+        let row = Row::new(title).icon(ORANGE, Icon::Layers).trail(Trail::None);
+        y = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]).bottom;
+        if let Some(detail) = detail {
+            y = widgets::footnote(&mut c, t, f, y, &detail);
+        }
+    } else if !matches!(s.data, Data::Open | Data::Locked { .. }) {
+        let note = match s.data {
+            Data::Erased => texts::relabel::DATA_ERASED,
+            Data::Opening => texts::toast::DATA_OPENING,
+            _ => texts::toast::OPEN_DATA_FIRST,
+        };
+        y = widgets::footnote(&mut c, t, f, y, l.pick(note));
+    } else {
+        let (label, danger) = confirm_label(Confirm::ClearUpdate, s);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::ClearUpdate) });
+        y = track.y + track.h;
+    }
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::update::CLEAR), top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed

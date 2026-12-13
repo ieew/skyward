@@ -518,6 +518,14 @@ optimizes = "Nach dem Update optimiert sich das System im Hintergrund, und das T
 merging = "Update-Merge"
 merging_note = "Partitionen in super werden erst nach dem Merge geflasht. Der Merge läuft weiter, wenn du zurückgehst."
 cant_go_back = "Nach dem Merge gibt es keinen Weg zurück zum System vor dem Update."
+undo = "Dieses Update rückgängig machen"
+undo_what = "Den Slot von vor dem Update als nächsten starten und die vom Update hinterlassenen Snapshots und Abbilder entfernen. Benutzerdaten werden nicht gelöscht."
+undone = "Update rückgängig gemacht. Nach einem Neustart startet das System von vor dem Update."
+undo_failed = "Das Update konnte nicht rückgängig gemacht werden: {why}"
+clear = "Letztes Update bereinigen"
+clear_what = "Die in /metadata/ota verbliebenen Snapshot-Datensätze und die in /data/gsi/ota verbliebenen COW-Abbilder entfernen. Benutzerdaten werden nicht gelöscht."
+cleared = "Die Reste des letzten Updates wurden entfernt."
+clear_failed = "Die Update-Reste konnten nicht entfernt werden: {why}"
 
 [relabel]
 rules_unread = "Die SELinux-Regeln des Systems konnten nicht gelesen werden: {why}"
@@ -561,6 +569,14 @@ held = "Screenshot aufbewahrt. Nach dem Entschlüsseln kommt er in die Galerie"
 failed = "Screenshot konnte nicht gespeichert werden: {why}"
 not_kept = "Aufbewahrte Screenshots kamen nicht in die Galerie: {why}"
 
+[ksu]
+enabled = "Modul aktiviert"
+disabled = "Modul deaktiviert"
+failed = "Modulstatus konnte nicht geändert werden: {why}"
+empty = "Keine installierten Module gefunden"
+note = "Änderungen werden beim nächsten Systemstart wirksam"
+unreadable = "Modulliste konnte nicht gelesen werden"
+
 [confirm]
 install = "Zum Installieren schieben"
 repair = "Zum Reparieren schieben"
@@ -579,6 +595,8 @@ reset_all = "Zum Löschen aller Daten schieben"
 delete = "Zum Löschen schieben"
 install_and_wipe = "Zum Installieren und Löschen schieben"
 merge = "Zum Mergen schieben"
+undo_update = "Zum Rückgängigmachen des Updates ziehen"
+clear_update = "Zum Bereinigen ziehen"
 fix = "Zum Reparieren schieben"
 switch_and_reboot = "Zum Wechseln und Neustarten schieben"
 remove = "Zum Entfernen schieben"
@@ -610,6 +628,7 @@ mount = "Einhängen"
 wipe = "Daten löschen"
 relabel = "SELinux-Kontexte reparieren"
 filesystems = "Dateisysteme"
+ksu = "KernelSU-Module"
 
 [home]
 tap_to_see_why = "Für Details tippen"

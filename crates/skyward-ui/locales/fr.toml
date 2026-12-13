@@ -521,6 +521,14 @@ optimizes = "Après la mise à jour, le système s’optimise en arrière-plan\u
 merging = "Fusion"
 merging_note = "Les partitions de super ne sont pas flashées avant la fin de la fusion. La fusion se poursuit après un retour en arrière."
 cant_go_back = "Une fois la fusion terminée, il est impossible de revenir au système d’avant la mise à jour."
+undo = "Annuler cette mise à jour"
+undo_what = "Faire démarrer le slot d’avant la mise à jour et supprimer les instantanés et images laissés par cette mise à jour. Les données utilisateur ne sont pas effacées."
+undone = "Mise à jour annulée. Redémarrez pour revenir au système d’avant."
+undo_failed = "Impossible d’annuler la mise à jour : {why}"
+clear = "Nettoyer la dernière mise à jour"
+clear_what = "Supprimer les instantanés restés dans /metadata/ota et les images COW restées dans /data/gsi/ota. Les données utilisateur ne sont pas effacées."
+cleared = "Les restes de la dernière mise à jour ont été supprimés."
+clear_failed = "Impossible de nettoyer les restes de la mise à jour : {why}"
 
 [relabel]
 rules_unread = "Impossible de lire les règles SELinux du système\u00A0: {why}"
@@ -566,6 +574,14 @@ held = "Capture conservée. Elle ira dans la galerie après le déchiffrement"
 failed = "Impossible d’enregistrer la capture\u00A0: {why}"
 not_kept = "Les captures conservées n’ont pas pu aller dans la galerie\u00A0: {why}"
 
+[ksu]
+enabled = "Module activé"
+disabled = "Module désactivé"
+failed = "Impossible de modifier l’état du module : {why}"
+empty = "Aucun module installé trouvé"
+note = "Les modifications prendront effet au prochain démarrage du système"
+unreadable = "Impossible de lire la liste des modules"
+
 [confirm]
 install = "Glisser pour installer"
 repair = "Glisser pour réparer"
@@ -584,6 +600,8 @@ reset_all = "Glisser pour effacer toutes les données"
 delete = "Glisser pour supprimer"
 install_and_wipe = "Glisser pour installer et effacer"
 merge = "Glisser pour fusionner"
+undo_update = "Glissez pour annuler la mise à jour"
+clear_update = "Glissez pour nettoyer"
 fix = "Glisser pour corriger"
 switch_and_reboot = "Glisser pour basculer et redémarrer"
 remove = "Glisser pour supprimer"
@@ -615,6 +633,7 @@ mount = "Montage"
 wipe = "Effacer les données"
 relabel = "Corriger les contextes SELinux"
 filesystems = "Systèmes de fichiers"
+ksu = "Modules KernelSU"
 
 [home]
 tap_to_see_why = "Appuyez pour voir pourquoi"

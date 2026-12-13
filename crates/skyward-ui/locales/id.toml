@@ -515,6 +515,14 @@ optimizes = "Setelah update, sistem mengoptimalkan diri di latar belakang, dan p
 merging = "Penggabungan update"
 merging_note = "Partisi di super tidak di-flash sampai penggabungan selesai. Penggabungan tetap berlanjut setelah Anda kembali."
 cant_go_back = "Setelah digabungkan, sistem sebelum update tidak dapat dikembalikan."
+undo = "Batalkan pembaruan ini"
+undo_what = "Jalankan slot sebelum pembaruan dan hapus snapshot serta image yang ditinggalkan pembaruan ini. Data pengguna tidak dihapus."
+undone = "Pembaruan dibatalkan. Mulai ulang untuk kembali ke sistem sebelumnya."
+undo_failed = "Tidak dapat membatalkan pembaruan: {why}"
+clear = "Bersihkan pembaruan terakhir"
+clear_what = "Hapus snapshot yang tersisa di /metadata/ota dan image COW yang tersisa di /data/gsi/ota. Data pengguna tidak dihapus."
+cleared = "Sisa pembaruan terakhir telah dihapus."
+clear_failed = "Tidak dapat membersihkan sisa pembaruan: {why}"
 
 [relabel]
 rules_unread = "Tidak dapat membaca aturan SELinux sistem: {why}"
@@ -556,6 +564,14 @@ held = "Screenshot disimpan sementara. Masuk ke galeri setelah dekripsi"
 failed = "Tidak dapat menyimpan screenshot: {why}"
 not_kept = "Screenshot yang disimpan sementara tidak dapat masuk ke galeri: {why}"
 
+[ksu]
+enabled = "Modul diaktifkan"
+disabled = "Modul dinonaktifkan"
+failed = "Tidak dapat mengubah status modul: {why}"
+empty = "Tidak ditemukan modul yang terinstal"
+note = "Perubahan berlaku saat sistem dimulai kembali"
+unreadable = "Tidak dapat membaca daftar modul"
+
 [confirm]
 install = "Geser untuk instal"
 repair = "Geser untuk perbaiki"
@@ -574,6 +590,8 @@ reset_all = "Geser untuk hapus semua data"
 delete = "Geser untuk hapus"
 install_and_wipe = "Geser untuk instal dan hapus"
 merge = "Geser untuk gabungkan"
+undo_update = "Geser untuk membatalkan pembaruan"
+clear_update = "Geser untuk membersihkan"
 fix = "Geser untuk perbaiki"
 switch_and_reboot = "Geser untuk beralih dan mulai ulang"
 remove = "Geser untuk hapus"
@@ -605,6 +623,7 @@ mount = "Mount"
 wipe = "Hapus data"
 relabel = "Perbaiki konteks SELinux"
 filesystems = "Sistem file"
+ksu = "Modul KernelSU"
 
 [home]
 tap_to_see_why = "Ketuk untuk lihat sebabnya"
