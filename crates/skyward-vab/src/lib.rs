@@ -279,6 +279,39 @@ pub fn update() -> Result<Option<Update>> {
     read_update(Path::new(OTA_DIR)).map(Some)
 }
 
+/// Take away what an update that did not finish left behind: the record
+/// libsnapshot keeps of its snapshots on /metadata, and the copy-on-write
+/// images it made on /data. An update that fails inside a recovery leaves
+/// both, as the system that would clean them up afterwards is the one that
+/// replaces them; a recovery that goes on reading them takes the update for
+/// one still in flight.
+pub fn cancel_update() -> Result<()> {
+    // What is left is taken away only where /metadata can be written: a
+    // recovery that mounted it for reading leaves it to be made writable.
+    let _ = skyward_block::mount::remount_writable(Path::new(METADATA), true);
+    let ota = Path::new(OTA_DIR);
+    let snapshots = ota.join("snapshots");
+    if let Ok(entries) = fs::read_dir(&snapshots) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // The kernel's side of the snapshot goes first, then the record
+            // of it: a device that is still mapped is asked to leave.
+            let _ = snapshots::unmap_snapshot(&name);
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    for name in [STATE, SOURCE] {
+        let _ = fs::remove_file(ota.join(name));
+    }
+    let images = Path::new("/data/gsi/ota");
+    if let Ok(entries) = fs::read_dir(images) {
+        for entry in entries.flatten() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 fn read_update(dir: &Path) -> Result<Update> {
     let state = read_state(dir)?;
     let path = dir.join(SOURCE);

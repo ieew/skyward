@@ -1165,9 +1165,34 @@ fn set_slot(slot: skyward_vab::Slot) -> Result<skyward_vab::BootSlots, String> {
 fn detach(services: Vec<Service>) -> Detach {
     Box::new(move || {
         let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+        // The bundles the recovery opened are loop-mounted from files on
+        // the installed system's partitions, and a loop device that still
+        // holds one keeps that partition from being taken away.
+        secure::release_bundles()?;
+        // An update keeps the state of its snapshots on /metadata, which a
+        // recovery mounts read-only to read it. One that never mounted it
+        // has to ask for it here: libsnapshot fails the update where it
+        // cannot write its state, and a folder made on the root filesystem
+        // would not be that state.
+        let metadata = Path::new("/metadata");
+        if mount::is_mount_point(metadata)? {
+            mount::remount_writable(metadata, true)?;
+        } else {
+            mount::mount_rw(&Path::new(skyward_block::BY_NAME).join("metadata"), metadata)?;
+        }
+        // libsnapshot makes this folder itself where it can, and fails the
+        // update where it cannot: a recovery that mounted /metadata for
+        // reading leaves it to be made here.
+        let snapshots = metadata.join("ota/snapshots");
+        fs::create_dir_all(&snapshots).with_context(|| format!("make {}", snapshots.display()))?;
+        skyward_sys::kmsg(&format!("install: /metadata is writable, with {}", snapshots.display()))?;
         let mounted = skyward_vab::mounted_partitions(slot)?;
         let busy = services::pin(&services, &mounted)?;
-        skyward_vab::release_partitions(slot, &busy)
+        for point in skyward_vab::release_partitions(slot, &busy)? {
+            let held = services::holders_of(&point).map(|h| h.join(", ")).unwrap_or_else(|e| format!("{e:#}"));
+            let _ = skyward_sys::kmsg(&format!("install: {} left the tree with files in use: {held}", point.display()));
+        }
+        Ok(())
     })
 }
 
@@ -2079,8 +2104,8 @@ impl<'a> Pages<'a> {
     /// Whether the phone may sleep. With the display off, it sleeps unless
     /// something needs it awake: work under way, fastboot or sideload, a
     /// restart on its way, a command running in the terminal, a network
-    /// being joined, the battery read after a uevent, or a computer on the
-    /// USB port, whose adb and file transfer stay up.
+    /// being joined, the battery read after a uevent, or an attached USB
+    /// cable. Keep the phone awake during enumeration and USB suspend too.
     fn may_sleep(&self) -> Result<bool> {
         let systems_busy = self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
         let busy = self.installer.is_some()
@@ -2109,7 +2134,7 @@ impl<'a> Pages<'a> {
             && !joining
             && !running
             && self.asked.is_none()
-            && usb_link()? != UsbLink::Connected)
+            && usb_link()? == UsbLink::Unplugged)
     }
 
     /// The request in misc is done with: a restart from here on starts the
@@ -2163,6 +2188,14 @@ impl Pages<'_> {
                     }
                 }
                 Told::Reboot(target) => self.rescue_leaves = Some(rescue_target(target)),
+                // An update that failed leaves the record of its snapshots
+                // and the images it made behind, which the recovery that
+                // follows would take for an update still in flight.
+                Told::Finished(Outcome::Failed(_)) => {
+                    if let Err(e) = skyward_vab::cancel_update() {
+                        skyward_sys::kmsg(&format!("what the failed update left behind did not come away: {e:#}"))?;
+                    }
+                }
                 _ => {}
             }
             self.app.install(ev, now);

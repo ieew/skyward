@@ -88,6 +88,9 @@ const DM_READONLY_FLAG: u32 = 1 << 0;
 const DM_STATUS_TABLE_FLAG: u32 = 1 << 4;
 /// The kernel had more to say than the buffer held.
 const DM_BUFFER_FULL_FLAG: u32 = 1 << 8;
+/// A device that something still reads is removed once the last of it lets
+/// go, rather than refused now.
+const DM_DEFERRED_REMOVE: u32 = 1 << 17;
 /// The oldest interface version with every command used here.
 const DM_VERSION: [u32; 3] = [4, 0, 0];
 
@@ -294,8 +297,22 @@ mod sys {
     }
 
     pub fn remove(name: &str) -> Result<()> {
+        let ctl = control()?;
         let mut io = DmIoctl::new(name)?;
-        call(&control()?, DM_DEV_REMOVE, io.as_mut_bytes()).with_context(|| format!("remove device-mapper device {name}"))
+        match call(&ctl, DM_DEV_REMOVE, io.as_mut_bytes()) {
+            Ok(()) => Ok(()),
+            // A program still reads the device, as one the recovery started
+            // may read a library from the partition it maps. The kernel is
+            // asked to remove it once that program lets go, which leaves
+            // super free to be written over meanwhile.
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                let mut io = DmIoctl::new(name)?;
+                io.flags |= DM_DEFERRED_REMOVE;
+                call(&ctl, DM_DEV_REMOVE, io.as_mut_bytes())
+                    .with_context(|| format!("remove device-mapper device {name}, and have it removed once let go"))
+            }
+            Err(e) => Err(e).with_context(|| format!("remove device-mapper device {name}")),
+        }
     }
 
     /// Give device `name`, which may be in use, `targets` as its table,

@@ -2,9 +2,128 @@
 //! update package: how it is started, and what it reports while it works.
 
 use crate::package::Update;
+use anyhow::{ensure, Context, Result};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 /// Where the recovery ramdisk keeps it.
 pub const PROGRAM: &str = "/system/bin/update_engine_sideload";
+
+/// Where the installed system's own build is copied into memory before
+/// the system partitions come off the tree. That build knows the phone's
+/// super can be more than one block device, which the ramdisk's own does
+/// not: its liblp measures every extent against the first one alone.
+pub const STAGE: &str = "/skyward/ue";
+const STAGED_PROGRAM: &str = "/skyward/ue/update_engine_sideload";
+const STAGED_CONFIG: &str = "/skyward/ue/ld.config.txt";
+const SYSTEM_PROGRAM: &str = "/mnt/system/bin/update_engine_sideload";
+const SYSTEM_LIB64: &str = "/mnt/system/system/lib64";
+const SYSTEM_BOOTSTRAP: &str = "/mnt/system/system/lib64/bootstrap";
+const SYSTEM_MOUNT: &str = "/mnt/system";
+const SYSTEM_FILESYSTEM: &str = "erofs";
+const LINKER: &str = "/system/bin/linker64";
+
+/// The program to run: the staged copy of the installed system's when one
+/// was made, else the recovery's own.
+pub fn program() -> &'static str {
+    if Path::new(STAGED_PROGRAM).exists() { STAGED_PROGRAM } else { PROGRAM }
+}
+
+/// The linker configuration the staged program runs under, where one was
+/// written: it points at the libraries copied beside the program.
+pub fn staged_config() -> Option<&'static str> {
+    if Path::new(STAGED_CONFIG).exists() { Some(STAGED_CONFIG) } else { None }
+}
+
+/// Copy the installed system's own update_engine and every library it
+/// links into memory, so the update can run after its partitions are
+/// unmounted. Nothing is staged where the installed system has no such
+/// build, or where it is not mounted and cannot be.
+pub fn stage() -> Result<()> {
+    if !Path::new(SYSTEM_PROGRAM).exists() {
+        mount_system()?;
+    }
+    ensure!(Path::new(SYSTEM_PROGRAM).exists(), "{SYSTEM_PROGRAM} is not there");
+    let staging = Path::new(STAGE);
+    let libs = staging.join("lib64");
+    fs::create_dir_all(&libs).with_context(|| format!("make {}", libs.display()))?;
+    // What the linker finds its libraries with while the installed system
+    // is still mounted.
+    let probe = staging.join("probe.config");
+    fs::write(
+        &probe,
+        format!(
+            "[recovery]\n\
+             namespace.default.isolated = false\n\
+             namespace.default.search.paths = {SYSTEM_LIB64}\n\
+             namespace.default.search.paths += {SYSTEM_BOOTSTRAP}\n\
+             namespace.default.search.paths += /system/lib64\n\
+             namespace.default.permitted.paths = {SYSTEM_MOUNT}\n\
+             namespace.default.permitted.paths += /system\n\
+             namespace.default.permitted.paths += /vendor\n\
+             namespace.default.permitted.paths += /apex\n"
+        ),
+    )
+    .with_context(|| format!("write {}", probe.display()))?;
+    let listed = Command::new(LINKER)
+        .args(["--list", SYSTEM_PROGRAM])
+        .env("LD_CONFIG_FILE", &probe)
+        .output()
+        .with_context(|| format!("have {LINKER} list what {SYSTEM_PROGRAM} needs"))?;
+    ensure!(
+        listed.status.success(),
+        "the linker listed nothing: {}",
+        String::from_utf8_lossy(&listed.stderr).trim()
+    );
+    fs::copy(SYSTEM_PROGRAM, staging.join("update_engine_sideload"))
+        .with_context(|| format!("copy {SYSTEM_PROGRAM}"))?;
+    for line in String::from_utf8_lossy(&listed.stdout).lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let from = Path::new(line);
+        let name = from.file_name().with_context(|| format!("{line} names no file"))?;
+        if libs.join(name).exists() {
+            continue;
+        }
+        fs::copy(from, libs.join(name)).with_context(|| format!("copy {line}"))?;
+    }
+    // What the staged program finds its libraries with once the installed
+    // system is gone.
+    fs::write(
+        staging.join("ld.config.txt"),
+        format!(
+            "[recovery]\n\
+             namespace.default.isolated = false\n\
+             namespace.default.search.paths = {}\n\
+             namespace.default.search.paths += /system/lib64\n\
+             namespace.default.permitted.paths = {}\n\
+             namespace.default.permitted.paths += /system\n\
+             namespace.default.permitted.paths += /vendor\n\
+             namespace.default.permitted.paths += /apex\n",
+            libs.display(),
+            staging.display()
+        ),
+    )
+    .with_context(|| format!("write {}", staging.join("ld.config.txt").display()))?;
+    fs::remove_file(&probe).ok();
+    Ok(())
+}
+
+/// Mount the installed system where the phone's own table mounts it, when
+/// the recovery left it off.
+fn mount_system() -> Result<()> {
+    let at = Path::new(SYSTEM_MOUNT);
+    if skyward_block::mount::is_mount_point(at)? {
+        return Ok(());
+    }
+    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let device = Path::new(skyward_block::BY_NAME).join(format!("system{}", slot.suffix()));
+    skyward_block::mount::mount(&device, at, SYSTEM_FILESYSTEM, &["ro".to_string()])
+        .with_context(|| format!("mount {} on {}", device.display(), at.display()))
+}
 
 /// Its arguments for `update`, read from the file `package`; it writes
 /// its status lines to `status_fd`.

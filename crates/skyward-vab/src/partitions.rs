@@ -113,8 +113,15 @@ fn ensure_no_snapshot() -> Result<()> {
 /// mounted, and that still shows, is taken as it is.
 pub fn mount_partitions(slot: Slot) -> Result<Mounts> {
     let metadata = Path::new(METADATA);
-    if !mount::is_mount_point(metadata)? {
-        mount::mount_ro(&Path::new(BY_NAME).join("metadata"), metadata)?;
+    if mount::is_mount_point(metadata)? {
+        // A phone's own first stage mounts it before a recovery is asked
+        // for, sometimes read-only; an update keeps the state of its
+        // snapshots there and needs it writable.
+        mount::remount_writable(metadata, true)?;
+    } else {
+        // An update keeps the state of its snapshots here, which the
+        // phone's own table mounts writable: the same there as here.
+        mount::mount_rw(&Path::new(BY_NAME).join("metadata"), metadata)?;
     }
     let super_dev = super_device();
     let md = skyward_lp::read(&super_dev, slot.number())?;
@@ -478,17 +485,33 @@ pub fn mounted_partitions(slot: Slot) -> Result<Vec<Mounted>> {
 /// them: unmount them and remove their device-mapper devices. A partition
 /// whose mount point is in `busy` still has files in use; it only leaves
 /// the tree, and those files and its device stay until let go. /metadata
-/// stays mounted for the update.
-pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<()> {
+/// stays mounted for the update. One that turns out to still have files in
+/// use leaves the tree the same way, as the kernel takes it away at once.
+/// What left that way is given back, for the caller to say who held it.
+pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut detached = Vec::new();
     for m in mounted_partitions(slot)?.into_iter().rev() {
         if busy.contains(&m.mount_point) {
             mount::umount_detach_over(&m.mount_point)?;
-        } else {
-            mount::umount_over(&m.mount_point)?;
-            snapshots::unmap_snapshot(&m.partition)?;
+            detached.push(m.mount_point);
+            continue;
         }
+        // A program the recovery started may still read a file on the
+        // partition, as the key services read the libraries the installed
+        // system holds. Taking the mount out of the tree at once lets the
+        // program read on what it had, and what is written over the
+        // partition is read from the next start.
+        match mount::umount_over(&m.mount_point) {
+            Ok(()) => {}
+            Err(e) => {
+                mount::umount_detach_over(&m.mount_point)
+                    .with_context(|| format!("{e:#}, and taking it out of the tree afterwards failed too"))?;
+                detached.push(m.mount_point.clone());
+            }
+        }
+        snapshots::unmap_snapshot(&m.partition)?;
     }
-    Ok(())
+    Ok(detached)
 }
 
 /// Undo `mount_partitions`: unmount the slot's partitions where their own

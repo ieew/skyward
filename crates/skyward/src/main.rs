@@ -797,6 +797,11 @@ fn recovery() -> Result<()> {
         }
         if rest != "none" {
             skyward_sys::set_prop("sys.usb.config", rest)?;
+            // adbd comes up from init only when the port offers adb, and a
+            // recovery that finds the port mid-switch can be left with one
+            // that gave up before the port was ready. Ask init for it once
+            // the port is as this start leaves it.
+            let _ = skyward_sys::set_prop("ctl.restart", "adbd");
         }
         let misc = bcb::misc();
         let message = bcb::read(&misc)?;

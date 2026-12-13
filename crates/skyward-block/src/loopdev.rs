@@ -15,9 +15,12 @@ mod android {
 
     const GET_FREE: u32 = 0x4C82;
     const CONFIGURE: u32 = 0x4C0A;
+    const CLEAR: u32 = 0x4C01;
 
-    /// The device only ever reads. It stays pointed at the file until the
-    /// recovery ends, which is as long as anything mounted from it lasts.
+    /// The device only ever reads. It stays pointed at the file until it is
+    /// taken apart, or the recovery ends. It is not autocleared: the one
+    /// that configures it closes it before anything is mounted, which would
+    /// clear it at once.
     const READ_ONLY: u32 = 1;
 
     /// Every field is a plain number or a run of bytes, so the request is
@@ -72,6 +75,17 @@ mod android {
             return Err(std::io::Error::last_os_error()).with_context(|| format!("point {} at {}", path.display(), file.display()));
         }
         Ok(path)
+    }
+
+    /// Take `device` apart after what is mounted from it is unmounted, so
+    /// the file it was pointed at lets go: a partition that file lies on
+    /// cannot be taken away while the device still holds it.
+    pub fn detach(device: &Path) -> Result<()> {
+        let file = File::options().read(true).write(true).open(device).with_context(|| format!("open {}", device.display()))?;
+        if unsafe { libc::ioctl(file.as_raw_fd(), CLEAR as libc::Ioctl) } < 0 {
+            return Err(std::io::Error::last_os_error()).with_context(|| format!("take {} apart", device.display()));
+        }
+        Ok(())
     }
 
     /// Where the kernel put the loop device it just handed out: Android

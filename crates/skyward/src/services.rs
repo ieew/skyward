@@ -520,6 +520,27 @@ pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
     Ok(busy)
 }
 
+/// The programs that still read something under `point`, as `pid (name)`,
+/// for the kernel log when a mount point had to leave the tree rather than
+/// be unmounted: the one that held it, where anything did.
+pub fn holders_of(point: &Path) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/proc").context("read /proc")? {
+        let entry = entry?;
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<i32>().ok()) else { continue };
+        let Ok(process) = Process::new(pid) else { continue };
+        let under = |p: &Path| p.starts_with(point);
+        let reads = process.cwd().is_ok_and(|p| under(&p))
+            || process.maps().is_ok_and(|maps| maps.iter().any(|m| matches!(&m.pathname, MMapPath::Path(p) if under(p))))
+            || process.fd().is_ok_and(|fds| fds.into_iter().filter_map(Result::ok).any(|fd| matches!(&fd.target, FDTarget::Path(p) if under(p))));
+        if reads {
+            let comm = process.stat().map(|s| s.comm).unwrap_or_else(|_| "?".to_string());
+            found.push(format!("{pid} ({comm})"));
+        }
+    }
+    Ok(found)
+}
+
 /// Map `path` whole and lock the mapping: its pages then stay in memory
 /// for every process that maps the file.
 fn lock(path: &Path) -> Result<()> {

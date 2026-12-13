@@ -181,6 +181,26 @@ fn bundle(name: &str) -> Result<Option<PathBuf>> {
     Ok(Some(at))
 }
 
+/// Take the bundles the recovery opened away before an update writes over
+/// the partitions they lie on: what is mounted from one is unmounted, and
+/// the loop device pointed at its file lets go. A bundle still mounted
+/// keeps the partition its file is on from being taken away.
+pub fn release_bundles() -> Result<()> {
+    let mounts = fs::read_to_string("/proc/mounts").context("read /proc/mounts")?;
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(device), Some(point)) = (fields.next(), fields.next()) else { continue };
+        if !Path::new(point).starts_with(BUNDLE_MOUNT) || point == BUNDLE_MOUNT {
+            continue;
+        }
+        skyward_block::mount::umount_detach(Path::new(point))?;
+        if device.starts_with("/dev/block/loop") || device.starts_with("/dev/loop") {
+            skyward_block::loopdev::detach(Path::new(device))?;
+        }
+    }
+    Ok(())
+}
+
 /// Where the filesystem lies inside a bundle.
 fn image(file: &Path) -> Result<(u64, u64)> {
     let f = fs::File::open(file).with_context(|| format!("open {}", file.display()))?;

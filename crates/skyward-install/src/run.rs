@@ -591,6 +591,13 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     ctx.send(Event::Installing { version });
     let kept = hold(ctx, slot)?;
     installed_boot_set()?;
+    // The installed system's own update_engine knows the phone's super can
+    // be more than one block device; the ramdisk's does not, and measures
+    // every extent against the first one alone. Copy it into memory while
+    // its partitions are still on the tree, so it can run after they go.
+    if let Err(e) = ota::stage() {
+        let _ = kmsg(&format!("install: the installed system's update_engine did not come into memory: {e:#}"));
+    }
     detach_once(ctx)?;
     // update_engine mounts /metadata itself, as in the stock recovery, keeps
     // the update's state there, and unmounts it when done. The recovery
@@ -696,7 +703,11 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
     mount.follow(update.payload_offset, update.payload_size);
     let (status_read, status_write) = pipe()?;
     let status_fd = status_write.as_raw_fd();
-    let mut command = std::process::Command::new(ota::PROGRAM);
+    let program = ota::program();
+    let mut command = std::process::Command::new(program);
+    if let Some(config) = ota::staged_config() {
+        command.env("LD_CONFIG_FILE", config);
+    }
     command
         .args(ota::arguments(fuse::PACKAGE, update, status_fd))
         .stdin(Stdio::null())
@@ -711,7 +722,7 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
             Ok(())
         });
     }
-    let mut child = command.spawn().with_context(|| format!("start {}", ota::PROGRAM))?;
+    let mut child = command.spawn().with_context(|| format!("start {program}"))?;
     drop(status_write);
     let stderr = child.stderr.take().expect("stderr is piped");
     let mut log = File::create(ENGINE_LOG).with_context(|| format!("create {ENGINE_LOG}"))?;

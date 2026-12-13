@@ -182,6 +182,28 @@ mod sys {
         bail!("{} holds none of {} ({})", device.display(), FILESYSTEMS.join(", "), refused.join("; "))
     }
 
+    /// Mount `device` at `target` writable with the first of [`FILESYSTEMS`]
+    /// the kernel accepts, and return its name. The metadata partition is
+    /// mounted this way: an update writes the state of its snapshots there.
+    pub fn mount_rw(device: &Path, target: &Path) -> Result<&'static str> {
+        let (src, dst) = (cstr(device)?, cstr(target)?);
+        let mut refused = Vec::new();
+        for fs in FILESYSTEMS {
+            let ty = CString::new(fs).expect("filesystem names hold no NUL");
+            if unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), ty.as_ptr(), 0, null()) } == 0 {
+                return Ok(fs);
+            }
+            let e = os_error();
+            match e.raw_os_error() {
+                Some(libc::EINVAL | libc::ENODEV) => refused.push(format!("{fs}: {e}")),
+                _ => {
+                    return Err(e).with_context(|| format!("mount {} on {} as {fs}", device.display(), target.display()))
+                }
+            }
+        }
+        bail!("{} holds none of {} ({})", device.display(), FILESYSTEMS.join(", "), refused.join("; "))
+    }
+
     /// Mount `device` at `target` as `filesystem` with `options` as a
     /// phone's own table gives them: writable, unless they say otherwise.
     pub fn mount(device: &Path, target: &Path, filesystem: &str, options: &[String]) -> Result<()> {
@@ -559,6 +581,10 @@ mod sys {
         bail!("this host does not mount {}", device.display())
     }
 
+    pub fn mount_rw(device: &Path, _target: &Path) -> Result<&'static str> {
+        bail!("this host does not mount {}", device.display())
+    }
+
     pub fn mount(device: &Path, _target: &Path, _filesystem: &str, _options: &[String]) -> Result<()> {
         bail!("this host does not mount {}", device.display())
     }
@@ -621,8 +647,8 @@ mod sys {
 }
 
 pub use sys::{
-    bind, holders, holding, is_mount_point, mount, mount_ids, mount_ro, mount_ro_over, points_of, release, remount_writable, restore,
-    umount, umount_detach, umount_detach_over, umount_over, visible,
+    bind, holders, holding, is_mount_point, mount, mount_ids, mount_ro, mount_ro_over, mount_rw, points_of, release, remount_writable,
+    restore, umount, umount_detach, umount_detach_over, umount_over, visible,
 };
 
 #[cfg(test)]
