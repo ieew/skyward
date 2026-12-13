@@ -1490,8 +1490,10 @@ impl<'a> Pages<'a> {
             // The reset page opens over the home page, and leads on to
             // the decrypt page itself.
             Work::Reset { .. } => Screen::Home,
-            Work::Menu
-            | Work::Exit
+            // Arrival on the initial decrypt page starts the existing
+            // credential-free probe, before asking for any screen lock.
+            Work::Menu => Screen::Decrypt,
+            Work::Exit
             | Work::Update(_)
             | Work::WipeData { .. }
             | Work::WipeCache { .. }

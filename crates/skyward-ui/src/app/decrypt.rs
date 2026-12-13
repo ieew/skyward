@@ -110,6 +110,11 @@ impl App {
         self.state.pattern.clear();
         self.state.turned_down = None;
         self.pattern_wipe = None;
+        // Only the startup prompt is the root page. A manually opened
+        // decrypt page keeps its caller and the usual navigation.
+        if waiting.is_none() && self.stack.len() == 1 && self.screen() == Screen::Decrypt {
+            self.go_home();
+        }
         self.refresh();
     }
 
@@ -319,6 +324,35 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::Open(Screen::Decrypt)).is_empty(), "open already, it is not opened again");
         let mut first = App::new(Screen::Decrypt, W, H, PPD);
         assert_eq!(first.arrive(), vec![Effect::OpenData], "a recovery that starts on the page opens it as well");
+    }
+
+    #[test]
+    fn startup_probe_runs_once_and_returns_home_when_open() {
+        for lock in [None, Some(Keys::Digits), Some(Keys::Letters), Some(Keys::Pattern)] {
+            let mut app = App::new(Screen::Decrypt, W, H, PPD);
+            assert_eq!(app.arrive(), vec![Effect::OpenData]);
+            assert!(app.arrive().is_empty());
+            if let Some(keys) = lock {
+                app.data_waiting(Some((0, keys)));
+                assert_eq!(app.screen(), Screen::Decrypt);
+                assert_eq!(app.state.data, Data::Locked { user: 0, keys, checking: false });
+            }
+            app.data_waiting(None);
+            assert_eq!(app.screen(), Screen::Home);
+            assert_eq!(app.state.data, Data::Open);
+        }
+    }
+
+    #[test]
+    fn skipped_startup_probe_does_not_reopen_the_prompt() {
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.arrive();
+        app.act(Action::Skip, 0);
+        app.data_waiting(Some((0, Keys::Digits)));
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.act(Action::Open(Screen::Decrypt), 1).is_empty());
+        app.data_waiting(None);
+        assert_eq!(app.screen(), Screen::Decrypt);
     }
 
     #[test]
