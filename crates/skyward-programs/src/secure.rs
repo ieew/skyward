@@ -10,6 +10,13 @@ use anyhow::{bail, ensure, Context, Result};
 use skyward_config::Service;
 use std::path::Path;
 
+/// Where a device stages the libraries the phone's key services need out
+/// of the installed system, and the linker config that lets them be
+/// found from a recovery.
+const KM_LIBS: &str = "/kmlibs";
+const KM_LIBS_CONFIG: &str = "/kmlibs/ld.config.txt";
+const LD_CONFIG_FILE: &str = "LD_CONFIG_FILE";
+
 /// The key service, and the packages whose services it serves besides: it
 /// is one program behind them all.
 const KEYS: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
@@ -404,10 +411,22 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
         Ready::Service(name) => (None, Some(name), None),
         Ready::HardwareService(name) => (None, None, Some(name)),
     };
+    // A recovery's linker keeps the vendor and odm programs out of the
+    // installed system's libraries, which some of them are built against.
+    // Where the device staged those libraries and a linker config that
+    // lifts the isolation, the programs are given both before the rest.
+    let mut libraries = libraries_of(&program.path, phone.bundle.as_deref());
+    let mut environment = program.environment.clone();
+    if Path::new(KM_LIBS_CONFIG).is_file() {
+        libraries.insert(0, KM_LIBS.to_string());
+        if !environment.iter().any(|(name, _)| name == LD_CONFIG_FILE) {
+            environment.push((LD_CONFIG_FILE.to_string(), KM_LIBS_CONFIG.to_string()));
+        }
+    }
     let service = Service {
         path: phone.started_from(&program.path),
         args: program.args.clone(),
-        libraries: libraries_of(&program.path, phone.bundle.as_deref()),
+        libraries,
         oneshot: false,
         ready_property,
         ready_service,
@@ -418,5 +437,5 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
         groups: program.groups.clone(),
         capabilities: program.capabilities.clone().unwrap_or_default(),
     };
-    Started { service, sockets: program.sockets.clone(), environment: program.environment.clone(), anew: false }
+    Started { service, sockets: program.sockets.clone(), environment, anew: false }
 }
