@@ -1865,6 +1865,13 @@ impl<'a> Pages<'a> {
                 // the phone's secure hardware went on counting its wait.
                 Slept::Woke => {
                     skyward_sys::kmsg("the phone slept and woke")?;
+                    if let Ok(slot) = skyward_vab::current_slot()
+                        && let Some(slot) = slot
+                        && let Ok(mounted) = skyward_vab::mounted_partitions(slot)
+                    {
+                        let names: Vec<&str> = mounted.iter().map(|m| m.partition.as_str()).collect();
+                        skyward_sys::kmsg(&format!("mounted after waking: {names:?}"))?;
+                    }
                     if let Data::Locked { user, .. } = self.app.state.data {
                         self.app.held_off(decrypt::held_off(user)?.unwrap_or(0), now);
                     }

@@ -17,30 +17,95 @@ pub const PROGRAM: &str = "/system/bin/update_engine_sideload";
 pub const STAGE: &str = "/skyward/ue";
 const STAGED_PROGRAM: &str = "/skyward/ue/update_engine_sideload";
 const STAGED_CONFIG: &str = "/skyward/ue/ld.config.txt";
-const SYSTEM_PROGRAM: &str = "/mnt/system/bin/update_engine_sideload";
+const SYSTEM_PROGRAM: &str = "/mnt/system/system/bin/update_engine_sideload";
 const SYSTEM_LIB64: &str = "/mnt/system/system/lib64";
 const SYSTEM_BOOTSTRAP: &str = "/mnt/system/system/lib64/bootstrap";
 const SYSTEM_MOUNT: &str = "/mnt/system";
 const SYSTEM_FILESYSTEM: &str = "erofs";
 const LINKER: &str = "/system/bin/linker64";
 
-/// The program to run: the staged copy of the installed system's when one
-/// was made, else the recovery's own.
-pub fn program() -> &'static str {
-    if Path::new(STAGED_PROGRAM).exists() { STAGED_PROGRAM } else { PROGRAM }
+// houji's /mnt/system/bin is an absolute symlink back into recovery. Its
+// installed system supplies a multi-device liblp, not a sideload executable.
+// Limit this compatibility path to the pair checked on the OS3 source build.
+#[cfg(any(target_os = "android", test))]
+const HOUJI_LIBS: [(&str, &str); 2] = [
+    ("liblp.so", "b93f2cacd7a023410faac47e8bd0c0ef2a51593c5c3fac6677a6d4f438c1f104"),
+    ("libc++.so", "c6486cd3f0e6dd6a12346d3b1d55ef4bef7f1cc11e4a26bbe9da720c07d4b83b"),
+];
+#[cfg(any(target_os = "android", test))]
+const HOUJI_DIR: &str = "/skyward/ue/houji";
+
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+pub(crate) const COW_WAIT: &str = "/skyward/ue/libcow_wait.so";
+
+#[cfg(any(target_os = "android", test))]
+fn check_houji(list: &str) -> Result<()> {
+    let paths = dependencies(list)?;
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    ensure!(paths.contains(&Path::new(COW_WAIT)), "COW waiter not loaded");
+    for (name, _) in HOUJI_LIBS {
+        let expected = Path::new(HOUJI_DIR).join(name);
+        let mut found = paths.iter().copied().filter(|p| p.file_name() == Some(name.as_ref()));
+        ensure!(found.next() == Some(expected.as_path()) && found.next().is_none(), "wrong or missing {name}: {paths:?}");
+    }
+    for path in paths {
+        ensure!(!path.starts_with("/mnt"), "still depends on {}", path.display());
+    }
+    Ok(())
 }
 
-/// The linker configuration the staged program runs under, where one was
-/// written: it points at the libraries copied beside the program.
-pub fn staged_config() -> Option<&'static str> {
-    if Path::new(STAGED_CONFIG).exists() { Some(STAGED_CONFIG) } else { None }
+#[cfg(target_os = "android")]
+pub(crate) fn stage_houji() -> Result<(&'static str, &'static str)> {
+    use sha2::{Digest, Sha256};
+    mount_system()?;
+    let dir = Path::new(HOUJI_DIR);
+    fs::create_dir_all(dir)?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        ensure!(entry.file_type()?.is_file() && HOUJI_LIBS.iter().any(|(name, _)| entry.file_name() == *name),
+            "unexpected entry in {HOUJI_DIR}: {:?}", entry.file_name());
+    }
+    for (name, expected) in HOUJI_LIBS {
+        let source = Path::new(SYSTEM_LIB64).join(name);
+        let bytes = fs::read(&source).with_context(|| format!("read {}", source.display()))?;
+        let actual = format!("{:x}", Sha256::digest(&bytes));
+        ensure!(actual == expected, "unverified houji {name} build: {actual}");
+        fs::write(dir.join(name), bytes)?;
+    }
+    let mut probe = Command::new(LINKER);
+    #[cfg(target_arch = "aarch64")]
+    {
+        fs::write(COW_WAIT, include_bytes!(concat!(env!("OUT_DIR"), "/libcow_wait.so")))?;
+        probe.env("LD_PRELOAD", COW_WAIT);
+    }
+    let check = probe.args(["--list", PROGRAM]).env("LD_LIBRARY_PATH", dir).output()?;
+    ensure!(check.status.success(), "houji linker: {}", String::from_utf8_lossy(&check.stderr));
+    check_houji(std::str::from_utf8(&check.stdout)?)?;
+    Ok((PROGRAM, HOUJI_DIR))
+}
+
+/// Bionic prints either absolute paths or `soname => path (address)`.
+fn dependencies(list: &str) -> Result<Vec<&Path>> {
+    let mut files = Vec::new();
+    for line in list.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        let target = line.split_once("=>").map_or(line, |(_, rhs)| rhs.trim());
+        let path = target.split_ascii_whitespace().next().unwrap_or_default();
+        if matches!(path, "[vdso]" | "linux-vdso.so.1") {
+            continue;
+        }
+        let path = Path::new(path);
+        ensure!(path.is_absolute() && path.file_name().is_some(), "unresolved dependency: {line}");
+        files.push(path);
+    }
+    ensure!(!files.is_empty(), "linker listed no files");
+    Ok(files)
 }
 
 /// Copy the installed system's own update_engine and every library it
 /// links into memory, so the update can run after its partitions are
 /// unmounted. Nothing is staged where the installed system has no such
 /// build, or where it is not mounted and cannot be.
-pub fn stage() -> Result<()> {
+pub fn stage() -> Result<(&'static str, &'static str)> {
     if !Path::new(SYSTEM_PROGRAM).exists() {
         mount_system()?;
     }
@@ -76,20 +141,16 @@ pub fn stage() -> Result<()> {
         "the linker listed nothing: {}",
         String::from_utf8_lossy(&listed.stderr).trim()
     );
-    fs::copy(SYSTEM_PROGRAM, staging.join("update_engine_sideload"))
-        .with_context(|| format!("copy {SYSTEM_PROGRAM}"))?;
-    for line in String::from_utf8_lossy(&listed.stdout).lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    let mut copied = std::collections::HashMap::new();
+    for from in dependencies(std::str::from_utf8(&listed.stdout)?)? {
+        let name = from.file_name().context("missing dependency name")?;
+        if let Some(previous) = copied.insert(name, from) {
+            ensure!(previous == from, "conflicting libraries: {previous:?} and {from:?}");
+        } else {
+            fs::copy(from, libs.join(name)).with_context(|| format!("copy {}", from.display()))?;
         }
-        let from = Path::new(line);
-        let name = from.file_name().with_context(|| format!("{line} names no file"))?;
-        if libs.join(name).exists() {
-            continue;
-        }
-        fs::copy(from, libs.join(name)).with_context(|| format!("copy {line}"))?;
     }
+    fs::copy(SYSTEM_PROGRAM, STAGED_PROGRAM).with_context(|| format!("copy {SYSTEM_PROGRAM}"))?;
     // What the staged program finds its libraries with once the installed
     // system is gone.
     fs::write(
@@ -109,7 +170,12 @@ pub fn stage() -> Result<()> {
     )
     .with_context(|| format!("write {}", staging.join("ld.config.txt").display()))?;
     fs::remove_file(&probe).ok();
-    Ok(())
+    let check = Command::new(LINKER).args(["--list", STAGED_PROGRAM]).env("LD_CONFIG_FILE", STAGED_CONFIG).output()?;
+    ensure!(check.status.success(), "staged linker check: {}", String::from_utf8_lossy(&check.stderr));
+    for path in dependencies(std::str::from_utf8(&check.stdout)?)? {
+        ensure!(!path.starts_with("/mnt"), "still depends on {}", path.display());
+    }
+    Ok((STAGED_PROGRAM, STAGED_CONFIG))
 }
 
 /// Mount the installed system where the phone's own table mounts it, when
@@ -229,6 +295,24 @@ impl Trouble {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn houji_requires_both_staged_libraries_and_no_mount_dependency() {
+        let list = "liblp.so => /skyward/ue/houji/liblp.so (0x1)\nlibc++.so => /skyward/ue/houji/libc++.so (0x2)\n";
+        check_houji(list).unwrap();
+        assert!(check_houji(&list.replace(HOUJI_DIR, "/system/lib64")).is_err());
+        assert!(check_houji(list.lines().next().unwrap()).is_err());
+        assert!(check_houji(&format!("{list}/mnt/system/system/lib64/libbase.so")).is_err());
+        assert!(check_houji(&format!("{list}/system/lib64/liblp.so")).is_err());
+    }
+
+    #[test]
+    fn linker_output_on_houji() {
+        let list = "\tlinux-vdso.so.1 => [vdso] (0x7205b85000)\n\tlibcrypto.so => /system/lib64/libcrypto.so (0x7169a96000)\n/system/bin/linker64\n";
+        assert_eq!(dependencies(list).unwrap(), [Path::new("/system/lib64/libcrypto.so"), Path::new("/system/bin/linker64")]);
+        assert!(dependencies("linux-vdso.so.1 => [vdso] (0x123)").is_err());
+        assert!(dependencies("/system/lib64/libc.so\nlibmissing.so => not found").is_err());
+    }
     use crate::package::Metadata;
 
     #[test]

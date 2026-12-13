@@ -589,15 +589,22 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
         }
     }
     ctx.send(Event::Installing { version });
+    // Check the library pair before any boot changes or snapshot work.
+    let engine = if prop("ro.product.device").as_deref() == Some("houji") && Path::new(skyward_block::BY_NAME).join("super_ext").try_exists()? {
+        let (program, dir) = ota::stage_houji().context("houji multi-device OTA preflight")?;
+        (program, Some(("LD_LIBRARY_PATH", dir)))
+    } else {
+        match ota::stage() {
+            Ok((program, config)) => (program, Some(("LD_CONFIG_FILE", config))),
+            Err(e) => {
+                let _ = kmsg(&format!("install: staging failed, using ramdisk update_engine: {e:#}"));
+                (ota::PROGRAM, None)
+            }
+        }
+    };
+    let _ = kmsg(&format!("install: selected {} with {:?}", engine.0, engine.1));
     let kept = hold(ctx, slot)?;
     installed_boot_set()?;
-    // The installed system's own update_engine knows the phone's super can
-    // be more than one block device; the ramdisk's does not, and measures
-    // every extent against the first one alone. Copy it into memory while
-    // its partitions are still on the tree, so it can run after they go.
-    if let Err(e) = ota::stage() {
-        let _ = kmsg(&format!("install: the installed system's update_engine did not come into memory: {e:#}"));
-    }
     detach_once(ctx)?;
     // update_engine mounts /metadata itself, as in the stock recovery, keeps
     // the update's state there, and unmounts it when done. The recovery
@@ -606,7 +613,7 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     if skyward_block::mount::is_mount_point(metadata)? {
         skyward_block::mount::umount(metadata)?;
     }
-    let code = apply(ctx, mount, update);
+    let code = apply(ctx, mount, update, engine);
     if let Err(e) = remount_metadata() {
         let _ = kmsg(&format!("install: /metadata not mounted again: {e:#}"));
     }
@@ -694,19 +701,61 @@ enum Line {
     Log(Log),
 }
 
+// Observe actual node lifetimes, not just libdm's mapping messages. Drain
+// from the stderr reader so tracing never delays the engine's syscalls.
+fn watch_dm() -> io::Result<File> {
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let file = unsafe { File::from_raw_fd(fd) };
+    let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_OPEN;
+    if unsafe { libc::inotify_add_watch(fd, c"/dev/block".as_ptr(), mask) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+fn trace_dm(watch: &mut File, log: &mut File, start: Instant) -> io::Result<()> {
+    let mut buf = [0u8; 4096];
+    let Ok(n) = watch.read(&mut buf) else { return Ok(()) };
+    let mut events = &buf[..n];
+    let size = std::mem::size_of::<libc::inotify_event>();
+    while events.len() >= size {
+        let event = unsafe { events.as_ptr().cast::<libc::inotify_event>().read_unaligned() };
+        let end = size + event.len as usize;
+        let Some(bytes) = events.get(size..end) else { break };
+        let name = String::from_utf8_lossy(bytes).trim_end_matches('\0').to_owned();
+        if name.starts_with("dm-") || event.mask == libc::IN_Q_OVERFLOW {
+            let action = match event.mask {
+                libc::IN_CREATE => "create",
+                libc::IN_DELETE => "delete",
+                libc::IN_OPEN => "open",
+                _ => "overflow",
+            };
+            writeln!(log, "skyward: observed +{:?} {action} {name}", start.elapsed())?;
+        }
+        events = &events[end..];
+    }
+    Ok(())
+}
+
 /// Run update_engine on the package, telling the screen how far it is,
 /// and give its exit code.
-fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
+fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update, (program, config): (&str, Option<(&str, &str)>)) -> Result<i32> {
     // How far the program is in writing the system is how much of the
     // payload it has read, followed from before it starts so that none of
     // its reads is missed.
     mount.follow(update.payload_offset, update.payload_size);
     let (status_read, status_write) = pipe()?;
     let status_fd = status_write.as_raw_fd();
-    let program = ota::program();
     let mut command = std::process::Command::new(program);
-    if let Some(config) = ota::staged_config() {
-        command.env("LD_CONFIG_FILE", config);
+    if let Some((key, value)) = config {
+        command.env(key, value);
+        #[cfg(target_arch = "aarch64")]
+        if key == "LD_LIBRARY_PATH" {
+            command.env("LD_PRELOAD", ota::COW_WAIT);
+        }
     }
     command
         .args(ota::arguments(fuse::PACKAGE, update, status_fd))
@@ -714,8 +763,13 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     // The program keeps its end of the status pipe across exec.
+    let mut watch = watch_dm().map_err(|e| { let _ = kmsg(&format!("install: DM trace unavailable: {e}")); }).ok();
+    let start = Instant::now();
     unsafe {
         command.pre_exec(move || {
+            // Give ueventd a scheduling advantage during rapid minor reuse.
+            // Best effort only; never retry a failed OTA or fabricate nodes.
+            libc::setpriority(libc::PRIO_PROCESS, 0, 5);
             if libc::fcntl(status_fd, libc::F_SETFD, 0) == -1 {
                 return Err(io::Error::last_os_error());
             }
@@ -739,6 +793,9 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
     });
     let logged = thread::spawn(move || {
         lines(stderr, |line| {
+            if let Some(watch) = &mut watch {
+                trace_dm(watch, &mut log, start)?;
+            }
             if let Some(l) = ota::log(line) {
                 let _ = tx.send(Line::Log(l));
             }
