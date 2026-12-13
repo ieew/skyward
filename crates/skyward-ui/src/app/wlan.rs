@@ -46,7 +46,63 @@ pub(super) fn refused(l: Lang, security: Security, password: &str) -> Option<&'s
     }
 }
 
+fn adb_network(w: &Wlan) -> Option<(&[u8], std::net::Ipv4Addr)> {
+    let Joined { ssid, stage: Joining::Connected(link), .. } = w.joined.as_ref()? else { return None };
+    (w.power == Power::On && !link.address.is_unspecified()).then_some((ssid, link.address))
+}
+
+impl State {
+    pub(crate) fn wifi_adb_ready(&self) -> bool {
+        self.adb && self.wlan.as_ref().and_then(adb_network).is_some()
+    }
+}
+
 impl App {
+    /// Only interrupt an idle home or settings page. The caller must deny
+    /// the connection immediately if the question cannot be shown.
+    pub fn request_wifi_adb(&mut self, id: u64, ip: String) -> bool {
+        if !self.state.wifi_adb || !self.state.wifi_adb_ready() || self.state.wifi_adb_request.is_some()
+            || !matches!(self.screen(), Screen::Home | Screen::Settings)
+            || !self.display_on || self.charging.is_some() || self.turn.is_some() || self.morph.is_some()
+            || self.finger.is_some() || !matches!(self.drag, Drag::Idle) || self.adjusting
+            || self.button.is_some() || self.chord.is_some() || self.fling.is_some()
+            || self.split.as_ref().is_some_and(|sp| !matches!(sp.drag, split::SidebarDrag::Idle))
+        {
+            return false;
+        }
+        self.state.wifi_adb_request = Some((id, ip));
+        self.open(Screen::WifiAdb);
+        true
+    }
+
+    /// The runtime has already closed this request, e.g. on timeout.
+    pub fn dismiss_wifi_adb(&mut self, id: u64) {
+        if self.state.wifi_adb_request.as_ref().is_some_and(|r| r.0 == id) {
+            self.state.wifi_adb_request = None;
+            if self.screen() == Screen::WifiAdb {
+                self.close_wifi_adb_question();
+            }
+        }
+    }
+
+    fn close_wifi_adb_question(&mut self) {
+        self.finger = None;
+        self.drag = Drag::Idle;
+        self.drop_button();
+        self.state.confirm = 0.0;
+        self.back(0);
+    }
+
+    pub(super) fn stop_wifi_adb(&mut self) -> Vec<Effect> {
+        if !self.state.wifi_adb {
+            return Vec::new();
+        }
+        self.state.wifi_adb = false;
+        self.state.wifi_adb_address = None;
+        self.refresh();
+        vec![Effect::WifiAdb(false)]
+    }
+
     /// How the WLAN stands, as the runtime last told it. With no network
     /// chosen, the one joined last of those kept and in range is joined by
     /// itself.
@@ -54,12 +110,24 @@ impl App {
         if self.state.wlan.as_ref() == Some(&w) {
             return Vec::new();
         }
+        let changed = self.state.wlan.as_ref().and_then(adb_network) != adb_network(&w);
+        let mut fx = Vec::new();
+        if changed {
+            if self.screen() == Screen::WifiAdb {
+                if let Some((id, _)) = self.state.wifi_adb_request.take() {
+                    fx.push(Effect::AllowWifiAdb(id, false));
+                }
+                self.close_wifi_adb_question();
+            }
+            fx.extend(self.stop_wifi_adb());
+        }
         let refused = w.joined.as_ref().filter(|j| j.stage == Joining::WrongPassword).map(|j| j.ssid.clone());
         if w.power != Power::On {
             self.state.asked_join = None;
         }
         self.state.wlan = Some(w);
-        if matches!(self.screen(), Screen::Home | Screen::Wlan | Screen::WlanNetwork | Screen::Update | Screen::SkywardUpdate) {
+        if matches!(self.screen(), Screen::Home | Screen::Wlan | Screen::WlanNetwork | Screen::Update | Screen::SkywardUpdate)
+            || (changed && self.screen() == Screen::Settings) {
             self.refresh();
         }
         // The status bar shows the network joined over every page.
@@ -75,12 +143,14 @@ impl App {
                 self.state.left.push(ssid);
             }
             if self.screen() != Screen::Wlan {
-                return Vec::new();
+                return fx;
             }
             self.say(self.state.lang.pick(texts::wlan::joining::WRONG_PASSWORD), now);
-            return self.act(Action::OpenJoined, now);
+            fx.extend(self.act(Action::OpenJoined, now));
+            return fx;
         }
-        self.join_kept().into_iter().collect()
+        fx.extend(self.join_kept());
+        fx
     }
 
     /// Join the network joined last of those kept and in range, where the

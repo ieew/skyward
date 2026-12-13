@@ -95,6 +95,8 @@ pub enum Screen {
     Decrypt,
     Home,
     Settings,
+    /// Confirm enabling wireless adb or granting a single connection.
+    WifiAdb,
     Reboot,
     Wipe,
     /// A factory reset: what it leaves of internal storage, what it erases
@@ -222,6 +224,8 @@ pub enum Screen {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
+    WifiAdb,
+    AllowWifiAdb(u64),
     Reboot,
     /// Restart to emergency download, which the reboot page asks for apart
     /// from every other place it restarts to.
@@ -525,6 +529,10 @@ pub enum Effect {
     FileTransfer(bool),
     /// Give a computer connected over USB a root shell over adb, or stop.
     Adb(bool),
+    /// Start or stop wireless adb for this session only.
+    WifiAdb(bool),
+    /// Answer just the pending connection with this ID.
+    AllowWifiAdb(u64, bool),
     /// Start receiving a package over USB.
     Sideload,
     /// Start installing the file at this path from the top of a place,

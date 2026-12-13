@@ -146,6 +146,11 @@ impl App {
     pub(super) fn try_leave(&mut self, screen: Screen, climb: bool, now: u64, fx: &mut Vec<Effect>) -> bool {
         let l = self.state.lang;
         match screen {
+            Screen::WifiAdb => {
+                if let Some((id, _)) = self.state.wifi_adb_request.take() {
+                    fx.push(Effect::AllowWifiAdb(id, false));
+                }
+            }
             Screen::Mount => self.state.mount_failure = None,
             // A slot picked and not switched to is put down.
             Screen::Slot => self.state.next_slot = None,

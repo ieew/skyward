@@ -54,6 +54,11 @@ pub struct State {
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
     pub adb: bool,
+    /// Wireless adb is never restored from settings.
+    pub wifi_adb: bool,
+    /// The listening IPv4 address and port reported by the runtime.
+    pub wifi_adb_address: Option<String>,
+    pub wifi_adb_request: Option<(u64, String)>,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -283,6 +288,9 @@ impl Default for State {
             vibration: SLIDER_START,
             file_transfer: true,
             adb: true,
+            wifi_adb: false,
+            wifi_adb_address: None,
+            wifi_adb_request: None,
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,

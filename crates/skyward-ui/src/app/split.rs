@@ -37,6 +37,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         | Screen::PartWork
         | Screen::Logs => Some(Screen::Advanced),
         Screen::Settings
+        | Screen::WifiAdb
         | Screen::ScreenOff
         | Screen::Language
         | Screen::TimeZone

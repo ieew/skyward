@@ -51,13 +51,25 @@ impl App {
             // came up, or went off. How it was turned is kept between
             // starts.
             Action::Toggle(Switch::Wlan) => {
+                let mut fx = self.stop_wifi_adb();
                 let w = self.state.wlan.as_mut().expect("the WLAN switch shows on a phone whose WLAN is brought up");
                 let on = matches!(w.power, Power::Off | Power::Failed(_));
                 *w = Wlan { power: if on { Power::Starting } else { Power::Off }, ..Wlan::default() };
                 self.state.wlan_on = on;
                 self.state.asked_join = None;
                 self.refresh();
-                return vec![Effect::Wlan(on)];
+                fx.push(Effect::Wlan(on));
+                return fx;
+            }
+            Action::Toggle(Switch::WifiAdb) => {
+                if self.state.wifi_adb {
+                    return self.stop_wifi_adb();
+                }
+                if self.state.wifi_adb_ready() {
+                    self.open(Screen::WifiAdb);
+                } else {
+                    self.say(l.pick(texts::settings::WIFI_ADB_NEEDS), now);
+                }
             }
             // The zone the system's gave the clock stays as the one chosen,
             // where it is one the pages list.
@@ -82,14 +94,20 @@ impl App {
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::KeepSystems => &mut self.state.keep_systems,
-                    Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
+                    Switch::Wlan | Switch::WifiAdb | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;
                 let now_on = *on;
                 self.refresh();
                 match switch {
                     Switch::FileTransfer => return vec![Effect::FileTransfer(now_on)],
-                    Switch::Adb => return vec![Effect::Adb(now_on)],
+                    Switch::Adb => {
+                        if !now_on {
+                            self.state.wifi_adb = false;
+                            self.state.wifi_adb_address = None;
+                        }
+                        return vec![Effect::Adb(now_on)];
+                    }
                     _ => {}
                 }
             }
@@ -847,6 +865,19 @@ impl App {
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
+            Confirm::WifiAdb if self.screen() == Screen::WifiAdb && self.state.wifi_adb_request.is_none() => {
+                if self.state.wifi_adb_ready() && !self.state.wifi_adb {
+                    self.state.wifi_adb = true;
+                    fx.push(Effect::WifiAdb(true));
+                }
+                fx.extend(self.back(now));
+            }
+            Confirm::AllowWifiAdb(id) if self.screen() == Screen::WifiAdb && self.state.wifi_adb_request.as_ref().is_some_and(|r| r.0 == id) => {
+                self.state.wifi_adb_request = None;
+                fx.push(Effect::AllowWifiAdb(id, self.state.wifi_adb && self.state.wifi_adb_ready()));
+                fx.extend(self.back(now));
+            }
+            Confirm::WifiAdb | Confirm::AllowWifiAdb(_) => {}
             // Each of the reboot page's two controls restarts only to what
             // the page showed with it: a knob slid while the choice moved
             // between emergency download and the rest restarts nothing.

@@ -1404,6 +1404,7 @@ struct Pages<'a> {
     servers: Servers,
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
+    wifi_adb: Option<crate::wifi_adb::Bridge>,
     /// The networks the WLAN was last told to ask for by name in its
     /// scans: those kept that hide their names.
     named: Vec<Vec<u8>>,
@@ -1675,6 +1676,7 @@ impl<'a> Pages<'a> {
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
             wlan: None,
+            wifi_adb: None,
             named: Vec::new(),
             scanned_at: Instant::now(),
             checker: None,
@@ -1889,6 +1891,7 @@ impl<'a> Pages<'a> {
         self.merge_told(now)?;
         self.systems_told(now)?;
         self.wlan_told(now)?;
+        self.poll_wifi_adb(now);
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
@@ -2084,6 +2087,9 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.wlan {
             fds.push(w.fd());
         }
+        if let Some(bridge) = &self.wifi_adb {
+            fds.push(bridge.fd());
+        }
         if let Some(c) = &self.checker {
             fds.push(c.fd());
         }
@@ -2136,6 +2142,7 @@ impl<'a> Pages<'a> {
             && !joining
             && !running
             && self.asked.is_none()
+            && self.wifi_adb.is_none()
             && usb_link()? == UsbLink::Unplugged)
     }
 
@@ -2909,6 +2916,7 @@ impl Pages<'_> {
             }
             Effect::Sideload => {
                 if self.may_install(now)? {
+                    self.stop_wifi_adb();
                     self.installer = Some(Installer::start(detach(self.programs.to_vec()), install_options(&self.app))?);
                     self.sideloading = true;
                 }
@@ -3004,7 +3012,12 @@ impl Pages<'_> {
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
             }
-            Effect::Wlan(on) => wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off }),
+            Effect::Wlan(on) => {
+                if !on {
+                    self.stop_wifi_adb();
+                }
+                wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off });
+            }
             Effect::ScanWlan => {
                 self.scanned_at = Instant::now();
                 wlan_worker(&self.wlan)?.send(wlan::Command::Scan);
@@ -3012,7 +3025,10 @@ impl Pages<'_> {
             Effect::JoinWlan { ssid, name, security, password, hidden } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0, hidden })
             }
-            Effect::LeaveWlan => wlan_worker(&self.wlan)?.send(wlan::Command::Leave),
+            Effect::LeaveWlan => {
+                self.stop_wifi_adb();
+                wlan_worker(&self.wlan)?.send(wlan::Command::Leave);
+            }
             Effect::CheckUpdate => self.check_update()?,
             Effect::Download(release) => self.download(release, now)?,
             Effect::StopDownload => self.downloader.as_ref().context("there is no download to stop")?.stop(),
@@ -3127,6 +3143,17 @@ impl Pages<'_> {
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
             Effect::Adb(on) => self.adb(on, now)?,
+            Effect::WifiAdb(on) => {
+                self.stop_wifi_adb();
+                if on && let Err(e) = self.start_wifi_adb() {
+                    self.app.report(&format!("Wi-Fi ADB: {e:#}"), now);
+                }
+            }
+            Effect::AllowWifiAdb(id, allow) => {
+                if let Some(bridge) = &mut self.wifi_adb && let Err(e) = bridge.answer(id, allow) {
+                    self.app.report(&format!("Wi-Fi ADB: {e:#}"), now);
+                }
+            }
         }
         Ok(Vec::new())
     }
@@ -3521,12 +3548,57 @@ impl Pages<'_> {
         Ok(())
     }
 
+    fn start_wifi_adb(&mut self) -> Result<()> {
+        ensure!(self.app.state.adb && !self.fastboot && !self.sideloading, "ADB is not available");
+        let joined = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref());
+        let Some(Joining::Connected(link)) = joined.map(|j| &j.stage) else {
+            anyhow::bail!("WLAN is not connected");
+        };
+        self.wifi_adb = Some(crate::wifi_adb::Bridge::open(link.address)?);
+        self.app.state.wifi_adb_address = Some(format!("{}:5555", link.address));
+        self.app.state.wifi_adb = true;
+        self.app.refresh();
+        Ok(())
+    }
+
+    fn stop_wifi_adb(&mut self) {
+        if let Some(id) = self.wifi_adb.take().and_then(|b| b.pending()) {
+            self.app.dismiss_wifi_adb(id);
+        }
+        self.app.state.wifi_adb = false;
+        self.app.state.wifi_adb_address = None;
+        self.app.refresh();
+    }
+
+    fn poll_wifi_adb(&mut self, now: u64) {
+        let Some(bridge) = &mut self.wifi_adb else { return };
+        if bridge.expired() && let Some(id) = bridge.pending() {
+            self.app.dismiss_wifi_adb(id);
+            let _ = bridge.answer(id, false);
+        }
+        match bridge.accept() {
+            Ok(Some((id, ip))) => {
+                if !self.app.request_wifi_adb(id, ip) {
+                    let _ = bridge.answer(id, false);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                self.stop_wifi_adb();
+                self.app.report(&format!("Wi-Fi ADB: {e:#}"), now);
+            }
+        }
+    }
+
     /// Turn adb on or off. A port at rest goes over at once, through
     /// "none", which ends adbd and every program a computer started through
     /// it; file transfer comes back by itself where it is on. A port that
     /// something else has takes adb on, or leaves it, when it comes back
     /// to rest.
     fn adb(&mut self, on: bool, now: u64) -> Result<()> {
+        if !on {
+            self.stop_wifi_adb();
+        }
         skyward_sys::usb::set_adb(on);
         skyward_sys::kmsg(if on { "adb is turned on" } else { "adb is turned off" })?;
         if !self.fastboot

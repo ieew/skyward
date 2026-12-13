@@ -45,6 +45,8 @@ mod ui;
 mod updates;
 #[cfg(any(target_os = "android", test))]
 mod waveform;
+#[cfg(any(target_os = "android", test))]
+mod wifi_adb;
 #[cfg(target_os = "android")]
 mod wipe;
 #[cfg(target_os = "android")]
@@ -795,6 +797,10 @@ fn recovery() -> Result<()> {
         if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
             skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
         }
+        // Configure the private endpoint before init can start adbd, even
+        // when the user only turns adb on later from Settings.
+        #[cfg(target_os = "android")]
+        wifi_adb::prepare();
         if rest != "none" {
             skyward_sys::set_prop("sys.usb.config", rest)?;
             // adbd comes up from init only when the port offers adb, and a

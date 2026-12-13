@@ -20,6 +20,7 @@ pub enum Switch {
     FileTransfer,
     /// Give a computer a root shell over adb.
     Adb,
+    WifiAdb,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.
@@ -477,6 +478,81 @@ mod tests {
         assert!(!app.state.adb, "and adb stays off as file transfer is turned off");
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 4000), [Effect::Adb(true)]);
         assert!(app.state.adb && !app.state.file_transfer);
+    }
+
+    #[test]
+    fn wifi_adb_requires_a_network_and_a_swipe_and_is_not_kept() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let toggle = Action::Toggle(Switch::WifiAdb);
+        assert!(app.act(toggle, 0).is_empty());
+        assert_eq!(app.screen(), Screen::Settings);
+        app.set_wlan(connected("Home"), 100);
+        app.state.adb = false;
+        assert!(app.act(toggle, 200).is_empty());
+        assert_eq!(app.screen(), Screen::Settings);
+        assert_eq!(app.act(Action::Toggle(Switch::Adb), 300), [Effect::Adb(true)]);
+        let (_, y) = spot(&mut app, &f, &i, toggle);
+        scroll_to(&mut app, &f, y - H as f32 * 0.8, 400);
+        assert!(tap_at(&mut app, &f, &i, toggle, 2000).is_empty());
+        assert_eq!(app.screen(), Screen::WifiAdb);
+        assert!(!app.state.wifi_adb);
+        assert_eq!(swipe_at(&mut app, &f, &i, Confirm::WifiAdb, 3000), [Effect::WifiAdb(true)]);
+        assert_eq!(app.screen(), Screen::Settings);
+        assert!(app.state.wifi_adb && app.state.wifi_adb_address.is_none());
+        app.state.wifi_adb_address = Some("192.168.1.23:5555".into());
+        app.refresh();
+        crate::canvas::watch_texts();
+        app.frame(&f, &i);
+        assert!(crate::canvas::take_watched().drawn.iter().any(|d| d.text == "192.168.1.23:5555"));
+        let mut fresh = App::new(Screen::Settings, W, H, PPD);
+        fresh.take_settings(Some(&app.settings()), None);
+        assert!(!fresh.state.wifi_adb && fresh.state.wifi_adb_address.is_none());
+        assert_eq!(app.act(toggle, 4000), [Effect::WifiAdb(false)]);
+        assert!(app.state.adb && !app.state.wifi_adb && app.state.wifi_adb_address.is_none());
+    }
+
+    #[test]
+    fn wifi_adb_never_interrupts_sensitive_pages_or_survives_disconnection() {
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.set_wlan(connected("Home"), 0);
+        app.state.wifi_adb = true;
+        app.state.wifi_adb_address = Some("192.168.1.23:5555".into());
+        assert!(!app.request_wifi_adb(1, "192.168.1.2".into()));
+        assert_eq!(app.set_wlan(Wlan::default(), 100), [Effect::WifiAdb(false)]);
+        assert!(!app.state.wifi_adb && app.state.wifi_adb_address.is_none());
+        assert_eq!(app.screen(), Screen::Decrypt);
+    }
+
+    #[test]
+    fn wifi_adb_requests_are_bound_to_one_id_and_network() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let ip = "192.168.1.2";
+        app.set_wlan(connected("Home"), 0);
+        assert!(!app.request_wifi_adb(1, ip.into()));
+        app.state.wifi_adb = true;
+        assert!(app.request_wifi_adb(2, ip.into()));
+        assert!(!app.request_wifi_adb(3, ip.into()));
+        app.dismiss_wifi_adb(1);
+        assert!(app.confirmed(Confirm::AllowWifiAdb(1), 100).is_empty());
+        crate::canvas::watch_texts();
+        app.frame(&f, &i);
+        assert!(crate::canvas::take_watched().drawn.iter().any(|d| d.text == ip));
+        assert_eq!(swipe_at(&mut app, &f, &i, Confirm::AllowWifiAdb(2), 200), [Effect::AllowWifiAdb(2, true)]);
+        assert!(app.request_wifi_adb(3, ip.into()));
+        assert_eq!(app.back(300), [Effect::AllowWifiAdb(3, false)]);
+        assert!(app.request_wifi_adb(4, ip.into()));
+        app.dismiss_wifi_adb(4);
+        assert_eq!(app.screen(), Screen::Settings);
+        assert!(app.confirmed(Confirm::AllowWifiAdb(4), 400).is_empty());
+        assert!(app.request_wifi_adb(5, ip.into()));
+        assert_eq!(app.set_wlan(connected("Other"), 500), [Effect::AllowWifiAdb(5, false), Effect::WifiAdb(false)]);
+        assert_eq!(app.screen(), Screen::Settings);
+        assert!(!app.state.wifi_adb);
+        app.state.wifi_adb = true;
+        assert_eq!(app.act(Action::Toggle(Switch::Adb), 600), [Effect::Adb(false)]);
+        assert!(!app.state.wifi_adb);
     }
 
     #[test]

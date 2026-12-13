@@ -67,6 +67,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Decrypt => decrypt(cx),
         Screen::Home => home(cx),
         Screen::Settings => settings(cx),
+        Screen::WifiAdb => wifi_adb(cx),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
         Screen::FactoryReset => reset(cx),
@@ -126,6 +127,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
 pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
     use texts::confirm;
     let (label, danger) = match which {
+        Confirm::WifiAdb => (texts::settings::WIFI_ADB_ENABLE, true),
+        Confirm::AllowWifiAdb(_) => (texts::settings::WIFI_ADB_ALLOW, true),
         Confirm::Filesystem => match s.fs_action {
             FsAction::Repair => (confirm::REPAIR, true),
             FsAction::Remake(_) => (confirm::CHANGE, true),
@@ -397,6 +400,15 @@ pub fn settings(cx: &Ctx) -> Frame {
     let adb = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::settings::ADB)).icon(GREEN, Icon::Terminal).trail(Trail::Switch(s.adb))]);
     out.extend(hits(&adb.rows, &[Action::Toggle(Switch::Adb)]));
     y = widgets::footnote(&mut c, t, f, adb.bottom, l.pick(texts::settings::ADB_NOTE));
+    let wifi = Row::new("Wi-Fi ADB").icon(BLUE, Icon::Wlan).trail(Trail::Switch(s.wifi_adb));
+    let wireless = widgets::list(&mut c, t, f, y + t.m.card_gap, &[wifi]);
+    out.extend(hits(&wireless.rows, &[Action::Toggle(Switch::WifiAdb)]));
+    y = wireless.bottom;
+    if s.wifi_adb && let Some(address) = &s.wifi_adb_address {
+        y = widgets::footnote(&mut c, t, f, y, address);
+    } else if !s.wifi_adb_ready() {
+        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::settings::WIFI_ADB_NEEDS));
+    }
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
     let debug = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal)]);
     out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
@@ -414,6 +426,27 @@ pub fn settings(cx: &Ctx) -> Frame {
     let about = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&about.rows, &opens));
     Frame::new(t, fit(c, t, about.bottom), out, l.pick(texts::page::SETTINGS), top)
+}
+
+fn wifi_adb(cx: &Ctx) -> Frame {
+    use texts::settings as text;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let (which, note, cancel, y) = match &s.wifi_adb_request {
+        Some((id, ip)) => {
+            let peer = widgets::list(&mut c, t, f, top, &[Row::new(ip).icon(BLUE, Icon::Wlan).trail(Trail::None)]);
+            (Confirm::AllowWifiAdb(*id), text::WIFI_ADB_PEER, text::WIFI_ADB_DENY, peer.bottom)
+        }
+        None => (Confirm::WifiAdb, text::WIFI_ADB_WARNING, texts::common::CANCEL, top),
+    };
+    let y = widgets::footnote(&mut c, t, f, y, l.pick(note));
+    let cancel = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(cancel)).tint(t.pal.accent).trail(Trail::None)]);
+    let mut out = hits(&cancel.rows, &[Action::Back]);
+    let (label, danger) = confirm_label(which, s);
+    let track = widgets::confirm(&mut c, t, f, cancel.bottom + t.m.dp(24.0), label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(which) });
+    Frame::new(t, fit(c, t, track.y + track.h), out, "Wi-Fi ADB", top)
 }
 
 /// What the settings page says beside its Skyward update entry: an update
