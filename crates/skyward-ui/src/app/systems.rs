@@ -154,7 +154,7 @@ mod tests {
         app.set_update(Standing::Waiting);
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate], "the page reads where the update stands");
         assert_eq!(app.screen(), Screen::Update);
-        assert_eq!(swipe(&mut app, &f, &i, Confirm::Merge), vec![Effect::Merge]);
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::Merge), vec![Effect::Merge(None)]);
         assert_eq!(app.state.update, Standing::Merging(0.0), "the page turns to the merge at once");
         assert!(app.frame(&f, &i).hits.is_empty(), "nothing to swipe while it merges");
         app.set_update(Standing::Merging(0.5));
@@ -165,7 +165,8 @@ mod tests {
         assert_eq!(app.screen(), Screen::Advanced);
         app.set_update(Standing::Installed(Slot::A));
         tap(&mut app, &f, &i, Action::Open(Screen::Update));
-        assert!(app.frame(&f, &i).hits.is_empty(), "an update in the other slot merges once that slot has started");
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::Merge), vec![Effect::Merge(Some(Slot::A))],
+            "an update in the other slot can be merged from here too");
     }
 
     #[test]

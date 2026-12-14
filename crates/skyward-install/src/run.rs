@@ -619,6 +619,12 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     }
     Ok(match code? {
         0 => {
+            if !wipe && let Err(e) = merge_after_update(ctx, slot.other()) {
+                // The update itself is written. Leave its snapshots for the
+                // new system or the update page to finish rather than making
+                // the failed merge look like a failed install.
+                let _ = kmsg(&format!("install: the update was written, but did not merge yet: {e:#}"));
+            }
             if let Some(kept) = &kept {
                 reflash(ctx, kept, Ok(slot.other()));
             }
@@ -626,6 +632,31 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
         }
         code => Done::Engine(code),
     })
+}
+
+/// Merge the snapshots of the system just written into `target` before the
+/// phone restarts from it, as the stock recovery's manual merge does. This
+/// keeps the first start of the new slot from depending on its first-stage
+/// snapshot mappings, which is where a legacy Virtual A/B update has been
+/// seen to stop.
+fn merge_after_update(ctx: &Context, target: Slot) -> Result<()> {
+    ctx.send(Event::Progress(Stage::Merging(0)));
+    let mut told = Instant::now();
+    let merge = skyward_vab::finish_merge(target, true, &mut |merge| {
+        let share = match merge {
+            skyward_vab::Merge::Going(share) => *share,
+            skyward_vab::Merge::Done | skyward_vab::Merge::NeedsReboot => 1.0,
+            _ => 0.0,
+        };
+        if told.elapsed() >= PROGRESS_EVERY {
+            ctx.send(Event::Progress(Stage::Merging((share * 1000.0).min(1000.0) as u16)));
+            told = Instant::now();
+        }
+    })?;
+    let _ = kmsg(&format!("install: the update in slot {} ended {merge:?}", target.letter()));
+    ensure!(matches!(merge, skyward_vab::Merge::Done | skyward_vab::Merge::NeedsReboot), "the merge ended {merge:?}");
+    ctx.send(Event::Progress(Stage::Merging(1000)));
+    Ok(())
 }
 
 /// This recovery, held before an install writes, when the screen asked to

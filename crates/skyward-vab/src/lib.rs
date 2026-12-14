@@ -280,6 +280,41 @@ pub fn update() -> Result<Option<Update>> {
     read_update(Path::new(OTA_DIR)).map(Some)
 }
 
+/// The slot an update was written to, from the slot it came from; `None`
+/// where no update was ever applied or /metadata cannot be read.
+pub fn update_target() -> Result<Option<Slot>> {
+    Ok(update()?.and_then(|u| u.source).map(Slot::other))
+}
+
+/// Merge the update into `slot` to its end, starting it where `start`, and
+/// follow it as [`crate::snapshots::check`] tells. This can run from the
+/// other slot too: the snapshots of `slot` are mapped first, then merged.
+/// /metadata is writable while it runs, and read-only again afterwards.
+#[cfg(target_os = "android")]
+pub fn finish_merge(slot: Slot, start: bool, each: &mut dyn FnMut(&Merge)) -> Result<Merge> {
+    let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
+    let control = boot::BootControl::open(&binder, &hardware)?;
+    let tell = |status| control.set_merge_status(status);
+    metadata_writable(true).context("make /metadata writable to merge the update")?;
+    let merged = (|| -> Result<Merge> {
+        if start {
+            start_merge(slot, &tell)?;
+        }
+        loop {
+            let merge = check_merge(slot, &tell)?;
+            each(&merge);
+            if !matches!(merge, Merge::Going(_)) {
+                return Ok(merge);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    })();
+    let back = metadata_writable(false).context("make /metadata read-only again");
+    let merge = merged?;
+    back?;
+    Ok(merge)
+}
+
 /// Take away what an update that did not finish left behind: the record
 /// libsnapshot keeps of its snapshots on /metadata, and the copy-on-write
 /// images it made on /data. An update that fails inside a recovery leaves

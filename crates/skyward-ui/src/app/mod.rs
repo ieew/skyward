@@ -741,9 +741,10 @@ pub enum Effect {
     /// [`App::skyward_ended`].
     UpdateSkyward(Build),
     StopSkywardUpdate,
-    /// Merge the update that waits in the slot the phone runs from,
-    /// telling how it goes with [`App::set_update`].
-    Merge,
+    /// Merge the update that waits in `slot`, or in the slot the phone
+    /// runs from where none is named, telling how it goes with
+    /// [`App::set_update`].
+    Merge(Option<Slot>),
     /// Undo an update that was installed but has not merged, telling how it
     /// went with [`App::report`].
     UndoUpdate,

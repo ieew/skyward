@@ -968,10 +968,15 @@ impl App {
                 }
             }
             Confirm::Merge => {
-                if self.state.update == Standing::Waiting {
+                let target = match self.state.update {
+                    Standing::Waiting => Some(None),
+                    Standing::Installed(slot) => Some(Some(slot)),
+                    _ => None,
+                };
+                if let Some(target) = target {
                     self.state.update = Standing::Merging(0.0);
                     self.refresh();
-                    fx.push(Effect::Merge);
+                    fx.push(Effect::Merge(target));
                 }
             }
             Confirm::UndoUpdate => {

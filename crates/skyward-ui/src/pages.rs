@@ -1062,6 +1062,7 @@ fn update_stage(l: Lang, stage: Option<&Stage>) -> (String, Option<f32>) {
             (texts::installing::update_verifying(l, partition, index + 1, count), Some(*index as f32 / *count as f32))
         }
         Some(Stage::Finishing) => (l.pick(texts::installing::UPDATE_FINISHING).into(), None),
+        Some(Stage::Merging(thousandths)) => (l.pick(texts::snapshot::MERGING).into(), Some(f32::from(*thousandths) / 1000.0)),
         Some(Stage::Reflashing { done, total }) => (l.pick(texts::installing::REFLASHING).into(), Some(*done as f32 / *total as f32)),
         Some(
             Stage::Resizing | Stage::Flashing { .. } | Stage::Script { .. } | Stage::Signature { .. } | Stage::Allocating { .. } | Stage::Root { .. } | Stage::Storing,
@@ -2779,7 +2780,7 @@ pub fn update(cx: &Ctx) -> Frame {
     let merging = l.pick(texts::update::MERGING);
     y = if y == top { widgets::section_first(&mut c, t, f, y, merging) } else { widgets::section(&mut c, t, f, y, merging) };
     y = widgets::list(&mut c, t, f, y, &[row]).bottom;
-    if s.update == Standing::Waiting {
+    if matches!(s.update, Standing::Waiting | Standing::Installed(_)) {
         let (label, danger) = confirm_label(Confirm::Merge, cx.state);
         let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
         out.push(Hit { rect: track, action: Action::Confirm(Confirm::Merge) });

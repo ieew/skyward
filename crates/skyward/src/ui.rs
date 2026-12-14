@@ -1801,9 +1801,10 @@ impl<'a> Pages<'a> {
         }
         if let Some(slot) = self.info.slot {
             let standing = skyward_vab::standing(slot)?;
-            if matches!(standing, Standing::Merging(_)) && skyward_vab::snapshots_mapped(slot)? {
-                skyward_sys::kmsg("the update's merge goes on")?;
-                self.merger = Some(merge::Merger::start(slot, false)?);
+            let target = skyward_vab::update_target()?.unwrap_or(slot);
+            if matches!(standing, Standing::Merging(_)) && skyward_vab::snapshots_mapped(target)? {
+                skyward_sys::kmsg(&format!("the update's merge into slot {} goes on", target.letter()))?;
+                self.merger = Some(merge::Merger::start(target, false)?);
             }
             self.app.set_update(standing);
         }
@@ -3026,10 +3027,10 @@ impl Pages<'_> {
                 // which a system's updater may not have set yet.
                 self.app.set_boot_slots(read_slots());
             }
-            Effect::Merge => {
+            Effect::Merge(target) => {
                 ensure!(self.merger.is_none(), "the update is being merged already");
-                let slot = self.info.slot.context("only an A/B phone merges an update")?;
-                skyward_sys::kmsg("merging the update, as the update page asked")?;
+                let slot = target.or(self.info.slot).context("only an A/B phone merges an update")?;
+                skyward_sys::kmsg(&format!("merging the update in slot {}, as the update page asked", slot.letter()))?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
             }
             Effect::UndoUpdate => {

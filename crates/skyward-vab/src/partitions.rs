@@ -1,6 +1,6 @@
 use crate::snapshots::{self, Merge, SnapshotStatus, Snapshots};
 use crate::{snapshot_state, MergeStatus, Slot, SnapshotState, METADATA};
-use anyhow::{ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use skyward_block::{devnum, dm, mount, BY_NAME};
 use skyward_lp::{Extent, Metadata, Partition, ATTR_DISABLED};
 use std::fs;
@@ -148,11 +148,60 @@ pub fn mount_partitions(slot: Slot) -> Result<Mounts> {
     Ok(mounts)
 }
 
-/// Start merging the update into `slot`, the slot it went to and the phone
-/// runs from, its partitions mapped through their snapshots; see
-/// [`snapshots::initiate`]. `tell` tells the bootloader where the update
-/// stands.
+/// Map the update's live snapshots of `slot` as device-mapper devices, so
+/// that a merge can begin even where the recovery runs from the other slot.
+/// Partitions already mapped through a snapshot are left as they are, as
+/// first-stage init and an earlier recovery start leave them. Returns the
+/// names this call mapped, which [`unmap_snapshots`] takes away again.
+pub fn map_snapshots_for_merge(slot: Slot) -> Result<Vec<String>> {
+    let super_dev = super_device();
+    let md = skyward_lp::read(&super_dev, slot.number())?;
+    let devices = block_devices(&md, &super_dev)?;
+    let snaps = Snapshots::lock(true)?.context("no update was ever applied")?;
+    let mut made = Vec::new();
+    for p in slot_partitions(&md, slot) {
+        let Some(status) = snaps.live(p)? else { continue };
+        if dm::status(&p.name)?.is_some() {
+            if !snapshots::is_snapshot(&p.name)? {
+                let why = format!("{} is mapped, but not through its update snapshot", p.name);
+                return match unmap_snapshots(&made) {
+                    Ok(()) => Err(anyhow!(why)),
+                    Err(r) => Err(anyhow!("{why}; taking away what was mapped before failed too: {r:#}")),
+                };
+            }
+            continue;
+        }
+        if let Err(e) = snapshots::map_snapshot(&snaps, &md, &devices, p, &status) {
+            return match unmap_snapshots(&made) {
+                Ok(()) => Err(e),
+                Err(r) => Err(e.context(format!("taking away what was mapped before failed too: {r:#}"))),
+            };
+        }
+        made.push(p.name.clone());
+    }
+    Ok(made)
+}
+
+/// Take away the snapshot devices [`map_snapshots_for_merge`] made.
+pub fn unmap_snapshots(names: &[String]) -> Result<()> {
+    let mut first = Ok(());
+    for name in names {
+        if let Err(e) = snapshots::unmap_snapshot(name)
+            && first.is_ok()
+        {
+            first = Err(e);
+        }
+    }
+    first
+}
+
+/// Start merging the update into `slot`, the slot it went to, its partitions
+/// mapped through their snapshots; see [`snapshots::initiate`]. The merge can
+/// be started from the other slot as well, as Android's own recovery finishes
+/// a pending update for the slot it did not boot from. `tell` tells the
+/// bootloader where the update stands.
 pub fn start_merge(slot: Slot, tell: &dyn Fn(MergeStatus) -> Result<()>) -> Result<()> {
+    map_snapshots_for_merge(slot)?;
     let md = skyward_lp::read(&super_device(), slot.number())?;
     let snaps = Snapshots::lock(true)?.context("no update was ever applied")?;
     snapshots::initiate(&snaps, slot, &md, tell)

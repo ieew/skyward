@@ -164,6 +164,9 @@ pub enum Stage {
     Verifying { index: usize, count: usize, partition: String },
     /// It runs the package's own last steps and switches slots.
     Finishing,
+    /// The update's snapshots are merged into the new slot before the phone
+    /// restarts from it, in thousandths.
+    Merging(u16),
     /// The logical partition an image goes to is made as large as the
     /// image, in super's own record of its partitions.
     Resizing,
