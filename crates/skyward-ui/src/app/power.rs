@@ -46,6 +46,7 @@ impl App {
     /// panel lit for it, which then goes dark again.
     pub fn plugged(&mut self, now: u64, cable_in: bool) {
         if cable_in {
+            self.shade.cancel();
             let dark = !self.display_on;
             let mut shown = self.charging.take().map_or(Fade::hidden(CHARGE_SHOW, CHARGE_HIDE), |c| c.shown);
             if dark {
@@ -98,6 +99,8 @@ impl App {
         self.darkening = self.panel(now);
         self.curtain.set(false, now);
         self.display_on = false;
+        self.shade = shade::Shade::default();
+        self.shade.locked = !self.no_touch;
         self.bright = full_brightness();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Confirm { .. } => {
@@ -314,6 +317,7 @@ mod tests {
         assert_eq!(app.top().1, 0.0, "nor scrolled the page");
         press(&mut app, Key::Power, 200);
         assert!(app.display_on());
+        swipe_unlock(&mut app, &f, 610);
         tap_at(&mut app, &f, &i, Action::Open(Screen::Settings), 700);
         assert_eq!(app.screen(), Screen::Settings, "a tap on the lit panel does");
     }
@@ -505,7 +509,9 @@ mod tests {
         // guard it only keeps the panel awake.
         assert!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), 200).is_empty());
         assert_eq!(app.screen(), Screen::Installing, "the stray tap did not reboot");
-        // Past the guard the same tap reboots.
+        // Past the guard the lock still protects the reboot button.
+        assert!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), 600).is_empty());
+        swipe_unlock(&mut app, &f, 610);
         assert_eq!(
             tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), 700),
             vec![Effect::Reboot(Target::System)]

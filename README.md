@@ -1,10 +1,12 @@
 ![Skyward Recovery](assets/hero.jpg)
 
-# Skyward
+# Skyward Recovery for Xiaomi 14 (`houji`)
 
 English | [简体中文](README.zh-CN.md)
 
-Skyward is a recovery written in Rust, from scratch.
+This repository adapts Skyward, an Android recovery written from scratch in Rust, for the **Xiaomi 14 (`houji`)**. See the [device configuration](devices/houji.toml) for details.
+
+> Only flash `houji` images on a Xiaomi 14. They are not compatible with other models.
 
 <p align="center">
   <img src="assets/home.png" width="30%" alt="Home">

@@ -57,6 +57,9 @@ impl App {
             self.end_turn();
         }
         self.stir(now);
+        if let Some(fx) = self.touch_shade(ev, now) {
+            return fx;
+        }
         self.keep_keys_of_page();
         // The page follows the first finger to come down off the keys; any
         // other finger only types.
@@ -483,6 +486,8 @@ impl App {
     /// No touchscreen answers: the keys work the pages, their light shown
     /// from now on.
     pub fn touchscreen_missing(&mut self) {
+        self.no_touch = true;
+        self.shade = shade::Shade::default();
         self.keys = true;
         self.dirty = true;
     }
@@ -567,6 +572,17 @@ impl App {
     /// What a button that went down `at` does on its own, `now`: a key
     /// held is timed from when it went down, the screen goes off from now.
     fn key_down(&mut self, key: Key, at: u64, now: u64) -> Vec<Effect> {
+        if self.shade.visible() {
+            self.button = Some((key, Press::Spent));
+            if key == Key::Back && !self.shade.locked {
+                self.shade = shade::Shade::default();
+                self.dirty = true;
+            } else if key == Key::Power {
+                self.sleep(now);
+                return vec![Effect::Ticks];
+            }
+            return Vec::new();
+        }
         match key {
             Key::Back => {
                 self.button = Some((key, Press::Spent));

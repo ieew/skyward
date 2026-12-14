@@ -201,6 +201,9 @@ impl App {
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);
+            if self.shade.visible() {
+                self.paint_shade(out, f, info, clock);
+            }
         }
         if charge > 0.0 {
             self.compose_charging(out, f, info, charge, now);

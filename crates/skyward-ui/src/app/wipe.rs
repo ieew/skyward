@@ -523,6 +523,7 @@ mod tests {
         assert!(!app.display_on());
         app.erase_ended(Err(EraseStop::Failed(Part::Metadata, "make_f2fs ended with exit status: 1".into())), 1000);
         assert!(app.display_on(), "what comes next is the user's to choose");
+        swipe_unlock(&mut app, &f, 1500);
         assert_eq!(app.state.data, Data::Erased, "the data partition went before /metadata failed");
         let later = 2000;
         assert_eq!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::PowerOff), later), vec![Effect::Reboot(Target::PowerOff)]);
@@ -654,6 +655,7 @@ mod tests {
         assert!(!app.display_on());
         app.erase_ended(Ok(()), 1000);
         assert!(app.display_on(), "how it ended waits to be read");
+        swipe_unlock(&mut app, &f, 1500);
         assert_eq!(app.state.data, Data::Closed, "the data partition itself stays");
         let later = 2000;
         assert_eq!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), later), vec![Effect::Reboot(Target::System)]);

@@ -2916,7 +2916,10 @@ impl Pages<'_> {
             Effect::Ticks => self.ticks()?,
             // The panel shows the last frame drawn, which is what is
             // saved; one that cannot be is the page's to report.
-            Effect::Screenshot { storage } => {
+            shot @ (Effect::Screenshot { storage } | Effect::ScreenshotPage { storage }) => {
+                if matches!(shot, Effect::ScreenshotPage { .. }) {
+                    self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
+                }
                 let t0 = Instant::now();
                 let saved = save_screenshot(&self.screen, storage, self.app.state.zone()).map_err(|e| format!("{e:#}"));
                 eprintln!("screenshot {saved:?} in {} ms", t0.elapsed().as_millis());

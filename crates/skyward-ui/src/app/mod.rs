@@ -53,6 +53,8 @@ mod manager;
 mod mount;
 mod nav;
 mod power;
+mod shade;
+mod shade_art;
 mod prefs;
 mod reboot;
 mod relabel;
@@ -548,6 +550,8 @@ pub enum Effect {
     /// open, and otherwise held until it is, telling how it went with
     /// [`App::screenshot_saved`].
     Screenshot { storage: bool },
+    /// Recompose without the dismissed controls before saving the screenshot.
+    ScreenshotPage { storage: bool },
     /// Offer internal storage to a computer over USB, or stop.
     FileTransfer(bool),
     /// Give a computer connected over USB a root shell over adb, or stop.
@@ -1404,6 +1408,8 @@ pub struct App {
     /// while other pages show.
     term: Option<Term>,
     display_on: bool,
+    shade: shade::Shade,
+    no_touch: bool,
     /// When the screen was last touched or a key pressed; set on the first
     /// tick, so the time before the UI started does not count.
     active: Option<u64>,
@@ -1519,6 +1525,8 @@ impl App {
             glow: None,
             term: None,
             display_on: true,
+            shade: shade::Shade::default(),
+            no_touch: false,
             active: None,
             woke_at: None,
             bright: full_brightness(),

@@ -10,6 +10,14 @@ pub(super) const W: u32 = 1440;
 pub(super) const H: u32 = 3200;
 pub(super) const PPD: f32 = 3.5;
 
+pub(super) fn swipe_unlock(app: &mut App, f: &Fonts, at: u64) {
+    assert!(app.shade.locked);
+    app.touch(Touch::Down(0, 100.0, H as f32 * 0.8), f, at);
+    app.touch(Touch::Move(0, 100.0, H as f32 * 0.3), f, at + 40);
+    app.touch(Touch::Up(0), f, at + 70);
+    assert!(!app.shade.visible());
+}
+
 pub(super) fn fonts() -> Fonts {
     crate::font::bundled()
 }

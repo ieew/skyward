@@ -1,10 +1,12 @@
 ![Skyward Recovery](assets/hero.jpg)
 
-# Skyward
+# Skyward Recovery 小米 14（`houji`）适配版
 
 [English](README.md) | 简体中文
 
-Skyward 是使用 Rust 编写的 recovery，从零开始编写。
+本仓库针对 **小米 14（`houji`）** 适配 Skyward Recovery。Skyward 是用 Rust 从零编写的 Android Recovery，适配参数见[设备配置](devices/houji.toml)。
+
+> `houji` 镜像仅适用于小米 14，请勿刷入其他机型。
 
 <p align="center">
   <img src="assets/home.png" width="30%" alt="首页">
