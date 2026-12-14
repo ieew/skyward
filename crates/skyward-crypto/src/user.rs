@@ -46,8 +46,13 @@ const BY_CREDENTIAL: u8 = 0;
 /// What a user's secret is kept behind.
 pub struct Protector {
     /// What the phone calls it, which is also what the key held for it is
-    /// named.
+    /// named. Where the blob the phone's settings name is kept behind a
+    /// weaver and one beside it is not, this is the one beside it.
     pub id: String,
+    /// The blob the phone's own settings name, which is where it keeps the
+    /// credential it made up for a user beside, even where `id` is the blob
+    /// beside that one.
+    pub recorded: String,
     /// The blob itself, as the phone wrote it.
     pub blob: Vec<u8>,
     /// What the secret that opens the blob takes besides what the user
@@ -334,7 +339,13 @@ mod tests {
 
     #[test]
     fn the_key_the_secure_world_holds_is_named_after_the_protector() {
-        let p = Protector { id: "08a692c0f39d97c6".into(), blob: Vec::new(), bound: Bound::Weaver(0), lock: None };
+        let p = Protector {
+            id: "08a692c0f39d97c6".into(),
+            recorded: "08a692c0f39d97c6".into(),
+            blob: Vec::new(),
+            bound: Bound::Weaver(0),
+            lock: None,
+        };
         assert_eq!(p.key_alias(), "synthetic_password_8a692c0f39d97c6");
     }
 

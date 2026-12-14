@@ -243,14 +243,17 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
     let mut owner = Note::default();
     for user in open_users(service)? {
         let protector = protector(user)?;
-        match protector.lock {
+        match &protector.lock {
             None => {
                 let note = open_user_files(service, user, None, None)?;
                 if user == OWNER {
                     owner = note;
                 }
             }
-            Some(lock) => closed.push(Closed { user, lock: lock.kind, made_up: made_up(user, &protector.id), why: None }),
+            Some(lock) => {
+                let made_up = made_up(user, &protector);
+                closed.push(Closed { user, lock: lock.kind, made_up, why: None });
+            }
         }
     }
     Ok(Opening { mounted, closed: open_made_up(service, closed, &owner) })
@@ -297,9 +300,22 @@ fn open_made_up(service: &KeyMint, closed: Vec<Closed>, owner: &Note) -> Vec<Clo
 }
 
 /// Whether the phone made up the credential of `user`, whose protector is
-/// `id`, keeping it behind the owner's.
-fn made_up(user: u32, id: &str) -> bool {
-    made_up_record(user, id).is_some()
+/// `protector`, keeping it behind the owner's.
+fn made_up(user: u32, protector: &crate::user::Protector) -> bool {
+    let record = made_up_record(user, &made_up_beside(protector));
+    if let Some((file, alias)) = &record {
+        note(&format!("the credential the phone made up for user {user} is in {} under {alias}", file.display()));
+    }
+    record.is_some()
+}
+
+/// The blobs the phone may keep the credential it made up for a user
+/// beside, the one its own settings name first: a newer HyperOS keeps it
+/// beside that one, an older one beside the blob taken in its place. They
+/// are the same when the phone's settings name a blob that is not kept
+/// behind a weaver.
+fn made_up_beside(protector: &crate::user::Protector) -> [&str; 2] {
+    [&protector.recorded, &protector.id]
 }
 
 /// Where the phone keeps the key for the files that are readable before
@@ -416,7 +432,9 @@ fn protector(user: u32) -> Result<crate::user::Protector> {
     // is the same credential's, and it opens without the secure element
     // a recovery cannot always reach. The recovery that does open this
     // phone's data opens it that way, with the secure element's service
-    // left down.
+    // left down. The blob the settings name is kept anyway: a newer
+    // HyperOS keeps the credential it made up for a user beside that one.
+    let named = id.clone();
     let id = match dir.join(format!("{id}.weaver")).exists().then(|| sibling(&dir, &ids, &id)).flatten() {
         Some(beside) => {
             note(&format!("the blob {id} is kept behind a weaver; taking the blob beside it, {beside}"));
@@ -446,6 +464,7 @@ fn protector(user: u32) -> Result<crate::user::Protector> {
         blob: std::fs::read(dir.join(format!("{id}.spblob"))).with_context(|| format!("read the blob in {}", dir.display()))?,
         bound,
         id,
+        recorded: named,
         lock,
     })
 }
@@ -483,25 +502,35 @@ const MADE_UP_KEY: &str = "profile_key_name_decrypt_";
 const MADE_UP_BESIDE_BLOB: &str = "profile_pwd";
 
 /// The file holding the credential the phone made up for `user`, whose
-/// protector is `id`, and the name of the key it is encrypted under: where
-/// Android keeps them, or where HyperOS does. `None` where it made none up.
-fn made_up_record(user: u32, id: &str) -> Option<(PathBuf, String)> {
+/// protector may be recorded in one of `ids`, and the name of the key it is
+/// encrypted under: where Android keeps them, or where HyperOS does, beside
+/// the first of `ids` that has one. `None` where it made none up.
+fn made_up_record(user: u32, ids: &[&str]) -> Option<(PathBuf, String)> {
     let android = Path::new(MADE_UP).join(user.to_string()).join(MADE_UP_FILE);
     if android.is_file() {
         return Some((android, format!("{MADE_UP_KEY}{user}")));
     }
-    let hyperos = blobs(user).join(format!("{id}.{MADE_UP_BESIDE_BLOB}"));
-    hyperos.is_file().then(|| (hyperos, format!("{MADE_UP_KEY}{user}.{id}")))
+    made_up_beside_blob(&blobs(user), user, ids)
 }
 
-/// The credential a phone made up for `user`, whose protector is `id`,
-/// where it made one up. A phone does this for the users it keeps beside
-/// the owner's own, such as the one that holds a second copy of an app:
-/// nobody ever types their credential, so the phone writes one down for
-/// itself and keeps it behind the owner's. `owner` is the note the owner's
-/// credential gave.
-fn made_up_credential(service: &KeyMint, user: u32, id: &str, owner: Option<&Token>) -> Result<Option<Vec<u8>>> {
-    let Some((file, alias)) = made_up_record(user, id) else { return Ok(None) };
+/// The file holding the credential the phone made up for `user`, beside the
+/// first of `ids` that has one among the blobs in `dir`, and the name of
+/// the key it is encrypted under.
+fn made_up_beside_blob(dir: &Path, user: u32, ids: &[&str]) -> Option<(PathBuf, String)> {
+    ids.iter().find_map(|id| {
+        let hyperos = dir.join(format!("{id}.{MADE_UP_BESIDE_BLOB}"));
+        hyperos.is_file().then(|| (hyperos, format!("{MADE_UP_KEY}{user}.{id}")))
+    })
+}
+
+/// The credential a phone made up for `user`, whose protector is
+/// `protector`, where it made one up. A phone does this for the users it
+/// keeps beside the owner's own, such as the one that holds a second copy
+/// of an app: nobody ever types their credential, so the phone writes one
+/// down for itself and keeps it behind the owner's. `owner` is the note the
+/// owner's credential gave.
+fn made_up_credential(service: &KeyMint, user: u32, protector: &crate::user::Protector, owner: Option<&Token>) -> Result<Option<Vec<u8>>> {
+    let Some((file, alias)) = made_up_record(user, &made_up_beside(protector)) else { return Ok(None) };
     let stored = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
     if stored.len() < NONCE_BYTES + TAG_BYTES {
         anyhow::bail!("{} is {} bytes, too few to hold a credential", file.display(), stored.len());
@@ -530,7 +559,7 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
     let protector = protector(user)?;
     let stretched = match &protector.lock {
         Some(lock) => {
-            let typed = match made_up_credential(service, user, &protector.id, owner)? {
+            let typed = match made_up_credential(service, user, &protector, owner)? {
                 Some(made_up) => made_up,
                 None => credential
                     .with_context(|| format!("user {user} has set a screen lock, and their files do not open without it"))?
@@ -622,4 +651,64 @@ fn secret_note(user: u32, synthetic_password: &[u8]) -> Result<Note> {
         Ok(token) => Note { token: Some(token), refused: None },
         Err(e) => Note { token: None, refused: Some(format!("{e:#}")) },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A blob directory for a user, in the temporary place tests can write.
+    fn spblobs(test: &str) -> PathBuf {
+        let at = std::env::temp_dir().join(format!("skyward-data-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        at
+    }
+
+    /// The credential a newer HyperOS wrote beside the blob its settings
+    /// name is found, though the blob taken in its place is looked at first.
+    #[test]
+    fn the_credential_is_found_beside_the_blob_the_settings_name() {
+        let dir = spblobs("beside-recorded");
+        std::fs::write(dir.join("0b4429afe60d4062.profile_pwd"), b"beside the recorded blob").unwrap();
+        let ids = ["0b4429afe60d4063", "0b4429afe60d4062"];
+        let (file, alias) = made_up_beside_blob(&dir, 999, &ids).unwrap();
+        assert_eq!(file, dir.join("0b4429afe60d4062.profile_pwd"));
+        assert_eq!(alias, "profile_key_name_decrypt_999.0b4429afe60d4062");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An older HyperOS wrote it beside the blob taken in the recorded
+    /// blob's place, and that is still found.
+    #[test]
+    fn the_credential_beside_the_blob_taken_in_its_place_is_found_too() {
+        let dir = spblobs("beside-sibling");
+        std::fs::write(dir.join("0b4429afe60d4063.profile_pwd"), b"beside the sibling").unwrap();
+        let ids = ["0b4429afe60d4063", "0b4429afe60d4062"];
+        let (file, alias) = made_up_beside_blob(&dir, 999, &ids).unwrap();
+        assert_eq!(file, dir.join("0b4429afe60d4063.profile_pwd"));
+        assert_eq!(alias, "profile_key_name_decrypt_999.0b4429afe60d4063");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A phone that made no credential up for a user has no file to find.
+    #[test]
+    fn no_credential_beside_any_blob_gives_nothing() {
+        let dir = spblobs("beside-none");
+        assert_eq!(made_up_beside_blob(&dir, 999, &["0b4429afe60d4062", "0b4429afe60d4063"]), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The blob the settings name comes first, so that where it has the
+    /// credential and the blob beside it has none, the phone's own is used.
+    #[test]
+    fn the_blob_the_settings_name_is_looked_at_first() {
+        let dir = spblobs("beside-order");
+        std::fs::write(dir.join("0b4429afe60d4062.profile_pwd"), b"the recorded").unwrap();
+        std::fs::write(dir.join("0b4429afe60d4063.profile_pwd"), b"the sibling").unwrap();
+        let ids = ["0b4429afe60d4062", "0b4429afe60d4063"];
+        let (file, _) = made_up_beside_blob(&dir, 999, &ids).unwrap();
+        assert_eq!(file, dir.join("0b4429afe60d4062.profile_pwd"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
