@@ -793,21 +793,24 @@ fn recovery() -> Result<()> {
         skyward_sys::usb::set_adb(kept.adb());
         let rest = skyward_sys::usb::resting();
         // A recovery that ended with a function of its own in the port took
-        // the port with it; going through "none" takes that function off.
-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
-            skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
-        }
+        // the port with it; going through "none" takes that function off,
+        // and ends an adbd an earlier run of init started, so that the one
+        // serving this start reads the private endpoint below as it comes
+        // up.  Going over the port again rather than asking adbd to restart
+        // once it is up keeps the function it wrote and the port it was
+        // written under in step: a restart takes the function apart under a
+        // port already set up, and the computer then finds the phone on adb
+        // but nothing beyond it.
+        skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
         // Configure the private endpoint before init can start adbd, even
         // when the user only turns adb on later from Settings.
         #[cfg(target_os = "android")]
         wifi_adb::prepare();
         if rest != "none" {
             skyward_sys::set_prop("sys.usb.config", rest)?;
-            // adbd comes up from init only when the port offers adb, and a
-            // recovery that finds the port mid-switch can be left with one
-            // that gave up before the port was ready. Ask init for it once
-            // the port is as this start leaves it.
-            let _ = skyward_sys::set_prop("ctl.restart", "adbd");
+            // adbd comes up from init when the port offers adb; where init
+            // has nothing to run for it, it is asked for by name.
+            let _ = skyward_sys::set_prop("ctl.start", "adbd");
         }
         let misc = bcb::misc();
         let message = bcb::read(&misc)?;
