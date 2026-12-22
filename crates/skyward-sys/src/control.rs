@@ -1,8 +1,8 @@
 use anyhow::{bail, Context, Result};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
-use std::os::unix::net::UnixListener;
-use std::time::Duration;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::time::{Duration, Instant};
 
 /// Where init says which descriptor holds the socket it made for the
 /// recovery service.
@@ -35,6 +35,13 @@ impl Request {
 /// come back from it.
 pub struct Control {
     listener: UnixListener,
+    pending: Vec<Pending>,
+}
+
+/// A program that connected for a request and has not sent its byte yet.
+struct Pending {
+    stream: UnixStream,
+    since: Instant,
 }
 
 impl Control {
@@ -53,7 +60,7 @@ impl Control {
 
     fn over(listener: UnixListener) -> Result<Control> {
         listener.set_nonblocking(true).context("stop the recovery socket from blocking")?;
-        Ok(Control { listener })
+        Ok(Control { listener, pending: Vec::new() })
     }
 
     /// What to wait on for a program to connect.
@@ -61,27 +68,46 @@ impl Control {
         self.listener.as_raw_fd()
     }
 
-    /// The requests waiting, in the order the programs connected.
-    pub fn requests(&self) -> Result<Vec<Request>> {
-        let mut out = Vec::new();
+    /// What programs asked since this was last asked. A connection that
+    /// has not sent its byte waits for a later turn instead of holding
+    /// the caller; one that never asks is let go after the timeout.
+    pub fn requests(&mut self) -> Result<Vec<Request>> {
         loop {
-            let mut stream = match self.listener.accept() {
-                Ok((stream, _)) => stream,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(out),
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    stream
+                        .set_nonblocking(true)
+                        .context("stop the recovery socket's connection from blocking")?;
+                    self.pending.push(Pending { stream, since: Instant::now() });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e).context("accept on the recovery socket"),
-            };
-            // Some systems hand on the listener's non-blocking mode.
-            stream.set_nonblocking(false).context("let the recovery socket's connection block")?;
-            let mut ready = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            match unsafe { libc::poll(&mut ready, 1, READ_TIMEOUT.as_millis() as i32) } {
-                n if n < 0 => return Err(io::Error::last_os_error()).context("wait on the recovery socket's connection"),
-                0 => bail!("a program connected to the recovery socket and sent nothing for {} ms", READ_TIMEOUT.as_millis()),
-                _ => {}
             }
-            let mut byte = [0u8; 1];
-            stream.read_exact(&mut byte).context("read what was asked on the recovery socket")?;
-            out.push(Request::parse(byte[0])?);
         }
+        let mut out = Vec::new();
+        let mut waiting = Vec::new();
+        for mut pending in self.pending.drain(..) {
+            let mut byte = [0u8; 1];
+            match pending.stream.read(&mut byte) {
+                Ok(1) => {
+                    if let Ok(asked) = Request::parse(byte[0]) {
+                        out.push(asked);
+                    }
+                }
+                Ok(_) => {}
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted =>
+                {
+                    if pending.since.elapsed() < READ_TIMEOUT {
+                        waiting.push(pending);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        self.pending = waiting;
+        Ok(out)
     }
 }
 
@@ -101,7 +127,7 @@ mod tests {
     #[test]
     fn each_program_that_connects_asks_one_thing() {
         let path = socket("asks");
-        let control = Control::over(UnixListener::bind(&path).unwrap()).unwrap();
+        let mut control = Control::over(UnixListener::bind(&path).unwrap()).unwrap();
         assert!(control.requests().unwrap().is_empty(), "no one has connected");
         for byte in *b"fr" {
             UnixStream::connect(&path).unwrap().write_all(&[byte]).unwrap();
@@ -112,11 +138,22 @@ mod tests {
     }
 
     #[test]
-    fn a_byte_that_asks_for_nothing_is_an_error() {
+    fn a_byte_that_asks_for_nothing_is_ignored() {
         let path = socket("nothing");
-        let control = Control::over(UnixListener::bind(&path).unwrap()).unwrap();
+        let mut control = Control::over(UnixListener::bind(&path).unwrap()).unwrap();
         UnixStream::connect(&path).unwrap().write_all(b"x").unwrap();
-        assert!(control.requests().is_err());
+        assert!(control.requests().unwrap().is_empty());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_connection_that_has_not_asked_does_not_hold_the_caller() {
+        let path = socket("silent");
+        let mut control = Control::over(UnixListener::bind(&path).unwrap()).unwrap();
+        let _quiet = UnixStream::connect(&path).unwrap();
+        let started = Instant::now();
+        assert!(control.requests().unwrap().is_empty());
+        assert!(started.elapsed() < READ_TIMEOUT);
         std::fs::remove_file(&path).unwrap();
     }
 }

@@ -338,7 +338,10 @@ impl Shared {
     fn ready(&self) -> io::Result<()> {
         let mut s = self.lock();
         loop {
-            if s.accepting && s.cancelled {
+            // A cancel ends whatever wait the endpoints are in, whether
+            // the recovery is still waiting for the computer or already
+            // moving a package: the read or write stops at once.
+            if s.cancelled {
                 return Err(io::Error::from(ErrorKind::Interrupted));
             }
             if s.enabled {
@@ -369,7 +372,10 @@ pub struct Endpoints {
 
 /// The cable came out while a transfer waited.
 fn aborted(e: &io::Error) -> bool {
-    e.raw_os_error() == Some(libc::ESHUTDOWN)
+    matches!(
+        e.raw_os_error(),
+        Some(libc::ESHUTDOWN) | Some(libc::EPIPE) | Some(libc::ENODEV) | Some(libc::ECONNRESET)
+    )
 }
 
 impl Link for Endpoints {
@@ -377,6 +383,9 @@ impl Link for Endpoints {
         loop {
             self.shared.ready()?;
             match (&self.out).read(buf) {
+                // A transfer of no bytes from the computer (the end of
+                // one carrying nothing) says to wait for the next.
+                Ok(0) => self.shared.settle(),
                 Ok(n) => return Ok(n),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => self.shared.settle(),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -390,6 +399,7 @@ impl Link for Endpoints {
         while !data.is_empty() {
             self.shared.ready()?;
             match (&self.inn).write(data) {
+                Ok(0) => self.shared.settle(),
                 Ok(n) => data = &data[n..],
                 Err(e) if e.kind() == ErrorKind::WouldBlock => self.shared.settle(),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -414,7 +424,9 @@ impl Usb {
     /// that fails, the port goes back to what it offers at rest before the
     /// error is returned.
     pub fn open(shared: Arc<Shared>) -> Result<(Usb, Endpoints)> {
-        set("none", SWITCH)?;
+        // The port may already be down; taking the function over anyway
+        // is what matters. A failure here is reported by that attempt.
+        let _ = set("none", SWITCH);
         Usb::take(shared).or_else(|e| {
             set(resting(), SWITCH).with_context(|| format!("after {e:#}"))?;
             Err(e)
@@ -457,11 +469,17 @@ impl Usb {
     /// first, so adbd finds the function free; the port is back before any
     /// error from the control thread is returned.
     pub fn close(mut self, endpoints: Endpoints) -> Result<()> {
-        set("none", SWITCH)?;
+        let stopped = set("none", SWITCH);
         drop(endpoints);
         let answered = self.stop_control();
         drop(self);
-        set(resting(), SWITCH)?;
+        let restored = set(resting(), SWITCH);
+        if let Err(e) = restored {
+            return Err(e).context("hand the USB port back to adb");
+        }
+        if let Err(e) = stopped {
+            return Err(e).context("take the USB function down");
+        }
         answered
     }
 
@@ -503,7 +521,13 @@ fn answer(ep0: &File, stop: &OwnedFd, shared: &Shared) -> Result<()> {
         if fds[0].revents & libc::POLLIN == 0 {
             bail!("ep0 reported {:#x}", fds[0].revents);
         }
-        let n = { ep0 }.read(&mut event).context("read a USB control event")?;
+        let n = loop {
+            match { ep0 }.read(&mut event) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e).context("read a USB control event"),
+            }
+        };
         ensure!(n == event.len(), "a USB control event of {n} bytes");
         let ev = Event::read_from_bytes(&event).expect("the buffer is one event");
         match ev.kind {
@@ -520,5 +544,31 @@ fn answer(ep0: &File, stop: &OwnedFd, shared: &Shared) -> Result<()> {
             BIND | SUSPEND | RESUME => {}
             other => bail!("unknown USB control event {other}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared() -> Shared {
+        Shared { state: Mutex::new(State::default()), changed: Condvar::new() }
+    }
+
+    #[test]
+    fn a_cancel_interrupts_the_endpoints_while_a_package_moves() {
+        let shared = shared();
+        shared.set(|s| s.enabled = true);
+        assert!(shared.ready().is_ok());
+        shared.cancel();
+        assert_eq!(shared.ready().unwrap_err().kind(), ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn a_cancel_while_waiting_for_the_computer_returns_that_it_was_waiting() {
+        let shared = shared();
+        shared.accepting(true);
+        assert!(shared.cancel());
+        assert!(shared.cancelled());
     }
 }

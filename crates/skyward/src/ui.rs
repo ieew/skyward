@@ -2833,8 +2833,16 @@ impl Pages<'_> {
     /// turn comes, and touches and keys. What the pages ask for is done in
     /// the order they ask.
     fn take_in(&mut self, drive_told: Option<Option<UsbDrive>>, now: u64) -> Result<()> {
-        let requests = match &self.control {
-            Some(c) => c.requests()?,
+        let requests = match &mut self.control {
+            Some(c) => match c.requests() {
+                Ok(requests) => requests,
+                Err(e) => {
+                    // A bad connection on the recovery socket is not a
+                    // reason for the recovery to stop taking them.
+                    let _ = skyward_sys::kmsg(&format!("recovery socket: {e:#}"));
+                    Vec::new()
+                }
+            },
             None => Vec::new(),
         };
         let incoming = self

@@ -801,13 +801,17 @@ fn recovery() -> Result<()> {
         // written under in step: a restart takes the function apart under a
         // port already set up, and the computer then finds the phone on adb
         // but nothing beyond it.
-        skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
+        if let Err(e) = skyward_sys::usb::set("none", std::time::Duration::from_secs(5)) {
+            let _ = skyward_sys::kmsg(&format!("USB: the port did not come down: {e:#}"));
+        }
         // Configure the private endpoint before init can start adbd, even
         // when the user only turns adb on later from Settings.
         #[cfg(target_os = "android")]
         wifi_adb::prepare();
         if rest != "none" {
-            skyward_sys::set_prop("sys.usb.config", rest)?;
+            if let Err(e) = skyward_sys::set_prop("sys.usb.config", rest) {
+                let _ = skyward_sys::kmsg(&format!("USB: the port did not take {rest}: {e:#}"));
+            }
             // adbd comes up from init when the port offers adb; where init
             // has nothing to run for it, it is asked for by name.
             let _ = skyward_sys::set_prop("ctl.start", "adbd");

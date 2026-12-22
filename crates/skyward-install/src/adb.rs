@@ -43,6 +43,9 @@ pub const MAX_BLOCKS: u64 = 1 << 18;
 
 /// The stream this side opens; the only one there is.
 const LOCAL_ID: u32 = 1;
+/// The smallest payload a computer may set for a write, as adb's first
+/// version had it.
+const MIN_PAYLOAD: u32 = 4096;
 
 #[derive(Debug)]
 pub enum Error {
@@ -320,13 +323,23 @@ pub struct Connection<L> {
     inbox: Vec<u8>,
     chunk: Vec<u8>,
     version: u32,
+    /// The largest payload the computer takes in one write.
+    remote_max: u32,
     banner: Vec<u8>,
     stream: Option<Stream>,
 }
 
 impl<L: Link> Connection<L> {
     pub fn new(link: L, banner: Vec<u8>) -> Connection<L> {
-        Connection { link, inbox: Vec::new(), chunk: vec![0; READ_CHUNK], version: VERSION, banner, stream: None }
+        Connection {
+            link,
+            inbox: Vec::new(),
+            chunk: vec![0; READ_CHUNK],
+            version: VERSION,
+            remote_max: MAX_PAYLOAD,
+            banner,
+            stream: None,
+        }
     }
 
     /// The endpoints back, once the connection is done with.
@@ -340,6 +353,12 @@ impl<L: Link> Connection<L> {
     fn fill(&mut self, n: usize) -> Result<(), Error> {
         while self.inbox.len() < n {
             let got = match self.link.read(&mut self.chunk) {
+                // A USB transfer that carried no bytes says nothing about
+                // the packet; the bytes come with a later transfer.
+                Ok(0) => {
+                    std::thread::yield_now();
+                    continue;
+                }
                 Ok(got) => got,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(Error::Interrupted),
                 Err(e) => return Err(Error::Io(e)),
@@ -379,6 +398,7 @@ impl<L: Link> Connection<L> {
             return Err(Error::Protocol(format!("version {:#010x}", cnxn.arg0)));
         }
         self.version = cnxn.arg0.min(VERSION);
+        self.remote_max = cnxn.arg1.clamp(MIN_PAYLOAD, MAX_PAYLOAD);
         self.stream = None;
         let banner = self.banner.clone();
         self.send(&Packet::new(CNXN, VERSION, MAX_PAYLOAD, banner))
@@ -467,6 +487,9 @@ impl<L: Link> Connection<L> {
                     self.connect(&p)?;
                     return Err(Error::Closed);
                 }
+                // A service opened while one stream is in use is turned
+                // away instead of leaving the computer waiting on it.
+                OPEN => self.send(&Packet::new(CLSE, 0, p.arg0, []))?,
                 _ => {}
             }
         }
@@ -478,8 +501,22 @@ impl<L: Link> Connection<L> {
         }
     }
 
-    /// Write on the stream once the computer has taken the last write.
-    fn write_stream(&mut self, data: &[u8]) -> Result<(), Error> {
+    /// Write on the stream, once the computer has taken the last write.
+    /// A write larger than the computer takes in one package is sent as
+    /// several, each taken before the next goes.
+    fn write_stream(&mut self, mut data: &[u8]) -> Result<(), Error> {
+        if data.is_empty() {
+            return self.write_chunk(data);
+        }
+        while !data.is_empty() {
+            let len = data.len().min(self.remote_max as usize);
+            self.write_chunk(&data[..len])?;
+            data = &data[len..];
+        }
+        Ok(())
+    }
+
+    fn write_chunk(&mut self, data: &[u8]) -> Result<(), Error> {
         loop {
             match self.stream {
                 None => return Err(Error::Closed),
@@ -639,5 +676,108 @@ mod tests {
         assert!(Offer { size: 0, block_size: 65536 }.check().is_err());
         assert!(Offer { size: 10, block_size: 512 }.check().is_err());
         assert!(Offer { size: 65536 * (MAX_BLOCKS + 1), block_size: 65536 }.check().is_err());
+    }
+
+    /// A computer on the far side of the link, for the protocol alone.
+    struct Wire {
+        input: Vec<u8>,
+        at: usize,
+        output: Vec<u8>,
+        empties: usize,
+    }
+
+    impl Wire {
+        fn new() -> Wire {
+            Wire { input: Vec::new(), at: 0, output: Vec::new(), empties: 0 }
+        }
+
+        fn host_sends(&mut self, packet: &Packet) -> &mut Wire {
+            self.input.extend_from_slice(&packet.header(VERSION));
+            self.input.extend_from_slice(&packet.payload);
+            self
+        }
+
+        fn empty_reads(&mut self, count: usize) -> &mut Wire {
+            self.empties = count;
+            self
+        }
+
+        fn sent(&self) -> Vec<Packet> {
+            let mut out = Vec::new();
+            let mut at = 0;
+            while at + HEADER_LEN <= self.output.len() {
+                let head: [u8; HEADER_LEN] = self.output[at..at + HEADER_LEN].try_into().unwrap();
+                let parsed = Header::parse(&head).unwrap();
+                let end = at + HEADER_LEN + parsed.len as usize;
+                let payload = self.output[at + HEADER_LEN..end].to_vec();
+                out.push(Packet::new(parsed.command, parsed.arg0, parsed.arg1, payload));
+                at = end;
+            }
+            out
+        }
+    }
+
+    impl Link for Wire {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.empties > 0 {
+                self.empties -= 1;
+                return Ok(0);
+            }
+            if self.at >= self.input.len() {
+                return Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted));
+            }
+            let len = buf.len().min(self.input.len() - self.at);
+            buf[..len].copy_from_slice(&self.input[self.at..self.at + len]);
+            self.at += len;
+            Ok(len)
+        }
+
+        fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
+            self.output.extend_from_slice(data);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_empty_usb_read_does_not_lose_the_packet() {
+        let mut wire = Wire::new();
+        wire.host_sends(&Packet::new(CNXN, VERSION, MAX_PAYLOAD, *b"host"));
+        wire.empty_reads(3);
+        let mut conn = Connection::new(wire, banner(SIDELOAD, "ishtar", "model", "ishtar"));
+        let got = conn.receive().unwrap();
+        assert_eq!(got.command, CNXN);
+        assert_eq!(got.arg0, VERSION);
+        assert_eq!(got.payload, b"host".to_vec());
+    }
+
+    #[test]
+    fn a_write_larger_than_the_computer_takes_is_cut_into_several() {
+        let mut wire = Wire::new();
+        // One OKAY frees the second package; the first goes without one.
+        wire.host_sends(&Packet::new(OKAY, 7, LOCAL_ID, []));
+        let mut conn = Connection::new(wire, banner(SIDELOAD, "ishtar", "model", "ishtar"));
+        conn.stream = Some(Stream { remote: 7, writable: true });
+        conn.remote_max = MIN_PAYLOAD;
+        conn.write_stream(&vec![0u8; MIN_PAYLOAD as usize + 100]).unwrap();
+        let sent = conn.link.sent();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].command, WRTE);
+        assert_eq!(sent[0].arg0, LOCAL_ID);
+        assert_eq!(sent[0].arg1, 7);
+        assert_eq!(sent[0].payload.len(), MIN_PAYLOAD as usize);
+        assert_eq!(sent[1].payload.len(), 100);
+    }
+
+    #[test]
+    fn a_new_service_is_turned_away_while_a_stream_is_busy() {
+        let mut wire = Wire::new();
+        wire.host_sends(&Packet::new(OPEN, 9, LOCAL_ID, b"shell:ls\0".to_vec()));
+        wire.host_sends(&Packet::new(OKAY, 7, LOCAL_ID, []));
+        let mut conn = Connection::new(wire, banner(SIDELOAD, "ishtar", "model", "ishtar"));
+        conn.stream = Some(Stream { remote: 7, writable: true });
+        assert!(matches!(conn.incoming().unwrap(), Incoming::Ready));
+        let sent = conn.link.sent();
+        let close = sent.iter().find(|p| p.command == CLSE).expect("opens are refused");
+        assert_eq!(close.arg1, 9);
     }
 }
