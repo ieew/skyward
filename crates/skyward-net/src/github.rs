@@ -1,11 +1,16 @@
-//! Skyward's own releases on GitHub: which is the newest, and the zip in
+//! Skyward's own releases on GitHub: which is the newest, and the build in
 //! it for one phone, as the release workflow names each phone's.
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
 /// Where GitHub answers which release of Skyward is the newest.
-pub const LATEST: &str = "https://api.github.com/repos/kirklin/skyward/releases/latest";
+pub fn latest(codename: &str) -> &'static str {
+    match codename {
+        "houji" => "https://api.github.com/repos/ieew/skyward/releases/latest",
+        _ => "https://api.github.com/repos/kirklin/skyward/releases/latest",
+    }
+}
 
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";
@@ -17,14 +22,14 @@ pub struct Newest {
     pub version: String,
     /// It is newer than the build that asked.
     pub newer: bool,
-    /// Its zip for the phone; none when it has none.
+    /// Its build for the phone; none when it has none.
     pub build: Option<Build>,
 }
 
-/// A phone's zip in a release, which holds Skyward's image for the phone.
+/// A recovery image distributed directly or inside a release zip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
-    /// The zip's own name, such as
+    /// The asset's own name, such as
     /// skyward-v0.1.4-ishtar-OS3.0.308.0.WMACNXM.zip.
     pub name: String,
     /// Where GitHub's API hands it out, which [`locate`] asks for where the
@@ -38,7 +43,7 @@ pub struct Build {
 }
 
 impl Build {
-    /// Where to download the zip from, in the order to try: the file's own
+    /// Where to download the build from, in the order to try: the file's own
     /// short-lived address, where GitHub's API gave one, then the release's
     /// link on github.com, which some networks do not reach.
     pub fn sources(&self, located: Option<String>) -> Vec<String> {
@@ -69,8 +74,8 @@ struct Message {
     message: String,
 }
 
-/// The newest release that `answer`, GitHub's answer at [`LATEST`], tells
-/// of, and its zip for the phone `codename` names, as the build of version
+/// The newest release that `answer`, GitHub's answer at [`latest`], tells
+/// of, and its build for the phone `codename` names, as the build of version
 /// `running` sees it.
 pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
     let release: Release = serde_json::from_str(answer).context("read GitHub's answer")?;
@@ -81,7 +86,11 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
     // Each zip is named skyward-, the tag, the phone's codename, and the
     // stock build the image is made on.
     let start = format!("skyward-{tag}-{codename}-");
-    let build = match release.assets.into_iter().find(|a| a.name.starts_with(&start) && a.name.ends_with(".zip")) {
+    // The houji fork publishes a standalone image with a stable name.
+    let asset = release.assets.into_iter()
+        .filter(|a| (codename == "houji" && a.name == "skyward-houji.img") || (a.name.starts_with(&start) && a.name.ends_with(".zip")))
+        .min_by_key(|a| a.name.ends_with(".zip"));
+    let build = match asset {
         None => None,
         Some(a) => {
             let sha256 = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).with_context(|| format!("GitHub gives no SHA-256 of {}", a.name))?;
@@ -92,18 +101,19 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
     Ok(Newest { version: version.to_string(), newer: newest > this, build })
 }
 
-/// Ask GitHub for Skyward's newest release, and its zip for the phone
+/// Ask GitHub for Skyward's newest release, and its build for the phone
 /// `codename` names, as the build of version `running`.
 pub fn ask(agent: &ureq::Agent, codename: &str, running: &str) -> Result<Newest> {
+    let url = latest(codename);
     let mut response = agent
-        .get(LATEST)
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", API_VERSION)
         .header("User-Agent", format!("Skyward/{running}"))
         .call()
-        .with_context(|| format!("ask {LATEST}"))?;
+        .with_context(|| format!("ask {url}"))?;
     let status = response.status();
-    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {LATEST}"))?;
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {url}"))?;
     if !status.is_success() {
         bail!(refusal(status, &body));
     }
@@ -146,6 +156,30 @@ fn refusal(status: ureq::http::StatusCode, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_houji_checks_the_fork_for_updates() {
+        assert_eq!(latest("houji"), "https://api.github.com/repos/ieew/skyward/releases/latest");
+        for phone in ["ishtar", "houji_global"] {
+            assert_eq!(latest(phone), "https://api.github.com/repos/kirklin/skyward/releases/latest");
+        }
+    }
+
+    #[test]
+    fn houji_takes_the_standalone_image_and_compares_fork_revisions() {
+        let answer = r#"{"tag_name":"v0.6.1-houji.10","assets":[{
+            "name":"skyward-houji.img","size":104857600,
+            "url":"https://api.github.com/repos/ieew/skyward/releases/assets/1",
+            "browser_download_url":"https://github.com/ieew/skyward/releases/download/v0.6.1-houji.10/skyward-houji.img",
+            "digest":"sha256:548d9fb90409f6fb676e1f04d7f97ab4b64dab5b7f4656468c46b825791e34a8"
+        }]}"#;
+        let update = newest(answer, "houji", "0.6.1-houji.2").unwrap();
+        assert!(update.newer);
+        assert_eq!(update.build.unwrap().name, "skyward-houji.img");
+        assert!(!newest(answer, "houji", "0.6.1-houji.10").unwrap().newer);
+        assert!(newest(answer, "ishtar", "0.6.0").unwrap().build.is_none());
+        assert!(newest(&answer.replace("sha256:", "md5:"), "houji", "0.6.0").is_err());
+    }
 
     /// What GitHub answered of the newest release on 2026-11-07, with the
     /// parts that do not matter here left out.

@@ -14,6 +14,14 @@ use std::sync::Mutex;
 /// Version of this build, shown on the About page.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Match the fork's release tag without changing the upstream version for other phones.
+pub fn version(codename: &str) -> &'static str {
+    match codename {
+        "houji" => option_env!("SKYWARD_HOUJI_VERSION").unwrap_or(concat!(env!("CARGO_PKG_VERSION"), "-houji.2")),
+        _ => VERSION,
+    }
+}
+
 const CPU: &str = "/sys/devices/system/cpu";
 const POWER_SUPPLY: &str = "/sys/class/power_supply";
 const SYS_BLOCK: &str = "/sys/class/block";
@@ -252,7 +260,7 @@ impl DeviceInfo {
             ("bootloader", self.boot.unlocked.map(|unlocked| if unlocked { "unlocked" } else { "locked" }.to_string())),
             ("verified boot", self.boot.verified.clone()),
         ];
-        let mut text = format!("Skyward {VERSION}\n");
+        let mut text = format!("Skyward {}\n", version(&self.codename));
         for (name, value) in facts {
             if let Some(value) = value {
                 text.push_str(&format!("{name}: {value}\n"));

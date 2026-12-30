@@ -147,15 +147,17 @@ not been verified.
 
 ## Installing Skyward
 
-Skyward needs an unlocked bootloader. Download the zip for your phone from
-[Releases](https://github.com/kirklin/skyward/releases), where each shows as the
-phone's model and codename, such as Xiaomi 17 Ultra (nezha). Check it against
-`SHA256SUMS`, unzip it, and flash the image inside to the recovery partition of
-the slot the phone runs from, with the phone in fastboot mode:
+Skyward needs an unlocked bootloader. For Xiaomi 14 (`houji`), download
+`skyward-houji.img` from [ieew/skyward Releases](https://github.com/ieew/skyward/releases)
+and verify its SHA-256 against the release. For other devices, download the
+matching zip from [upstream Releases](https://github.com/kirklin/skyward/releases),
+check it against `SHA256SUMS` and unzip it. Skyward checks the same sources for recovery updates.
+
+In fastboot mode, flash the image to the recovery partition of the current slot.
+This example applies only to Xiaomi 14.
 
 ```sh
-unzip skyward-v0.6.1-nezha-OS4.0.4.0.XPACNXM.zip
-fastboot flash recovery skyward-v0.6.1-nezha-OS4.0.4.0.XPACNXM.img
+fastboot flash recovery skyward-houji.img
 fastboot reboot recovery
 ```
 
@@ -222,6 +224,10 @@ the 13 Ultra's can with a USB cable in, Skyward's program finds the request in m
 at the next start and brings Skyward up before anything else.
 
 ## Building
+
+For a Xiaomi 14 release, set `SKYWARD_HOUJI_VERSION` to the tag without the
+leading `v` before building. For example, run `export SKYWARD_HOUJI_VERSION=0.6.1-houji.3`
+for tag `v0.6.1-houji.3`. Publish the image as `skyward-houji.img`.
 
 Skyward builds with the version of Rust that `rust-toolchain.toml` names, with its
 `aarch64-linux-android` target, the Android NDK r29 and

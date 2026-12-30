@@ -1,4 +1,4 @@
-//! A newer build of Skyward, as its release zips it: the image in the zip,
+//! A newer build of Skyward, as a standalone image or in a zip,
 //! checked to be Skyward for this phone, and the recovery partitions it
 //! goes into, those of the slot that starts next and of any other slot
 //! that holds Skyward.
@@ -11,6 +11,17 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
 const PARTITION: &str = "recovery";
+
+/// Read and validate the downloaded recovery before selecting any slots.
+pub fn read_checked(path: &Path, codename: &str) -> Result<Vec<u8>> {
+    let image = if codename == "houji" && path.file_name().is_some_and(|name| name == "skyward-houji.img") {
+        std::fs::read(path).with_context(|| format!("read {}", path.display()))?
+    } else {
+        unzip(path)?
+    };
+    check(&image, codename)?;
+    Ok(image)
+}
 
 /// The image the zip at `path` holds, its only entry, read whole.
 pub fn unzip(path: &Path) -> Result<Vec<u8>> {
@@ -92,6 +103,20 @@ mod tests {
         let unzipped = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(unzipped.path(), &image).unwrap();
         assert!(unzip(unzipped.path()).is_err(), "an image that is not zipped");
+    }
+
+    #[test]
+    fn a_standalone_houji_image_still_needs_the_right_device_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("skyward-houji.img");
+        let image = skyward_for("houji");
+        std::fs::write(&path, &image).unwrap();
+        assert_eq!(read_checked(&path, "houji").unwrap(), image);
+        std::fs::write(&path, skyward_for("ishtar")).unwrap();
+        assert!(read_checked(&path, "houji").is_err());
+        assert!(read_checked(&path, "ishtar").is_err());
+        let zip = zipped(&[("recovery.img", &image)]);
+        assert_eq!(read_checked(zip.path(), "houji").unwrap(), image);
     }
 
     #[test]

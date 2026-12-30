@@ -122,11 +122,12 @@
 
 ## 安装 Skyward
 
-Skyward 需要已解锁的 bootloader。从 [Releases](https://github.com/kirklin/skyward/releases) 下载对应机型的 zip，每个文件都标有机型和代号，例如 Xiaomi 17 Ultra (nezha)。使用 `SHA256SUMS` 核对并解压之后，在手机处于 fastboot 模式的时候，把其中的镜像刷入当前运行槽位的 recovery 分区：
+Skyward 需要已解锁的 bootloader。小米 14（`houji`）请从 [ieew/skyward Releases](https://github.com/ieew/skyward/releases) 下载 `skyward-houji.img`，核对发布页上的 SHA-256。其他机型请从[上游 Releases](https://github.com/kirklin/skyward/releases) 下载对应的 ZIP，核对 `SHA256SUMS` 后解压。Skyward 在线更新 Recovery 时也按机型使用上述来源。
+
+在 fastboot 模式下把镜像刷入当前运行槽位的 recovery 分区。以下示例仅适用于小米 14。
 
 ```sh
-unzip skyward-v0.6.1-nezha-OS4.0.4.0.XPACNXM.zip
-fastboot flash recovery skyward-v0.6.1-nezha-OS4.0.4.0.XPACNXM.img
+fastboot flash recovery skyward-houji.img
 fastboot reboot recovery
 ```
 
@@ -154,6 +155,8 @@ Skyward 可以在手机自身分区中的系统旁边安装第二系统，主系
 正在运行的系统也可以请求切换：在 misc 中写入 `boot-recovery` 和 `--switch_system=installed`，或者 `--switch_system=` 加上第二系统的 `id`，然后重启到 recovery。bootloader 仍然启动这个槽位的话（小米 13 Ultra 连着 USB 线时可能这样），Skyward 的程序会在下次启动时在 misc 中看到这个请求，先进入 Skyward。
 
 ## 构建
+
+发布小米 14 镜像时，构建前设置 `SKYWARD_HOUJI_VERSION` 为发布标签去掉开头 `v` 的版本号。例如发布 `v0.6.1-houji.3` 时执行 `export SKYWARD_HOUJI_VERSION=0.6.1-houji.3`。附件名使用 `skyward-houji.img`。
 
 Skyward 使用 `rust-toolchain.toml` 指定版本的 Rust 和它的 `aarch64-linux-android` 目标、Android NDK r29 和 [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) 构建。recovery 服务针对手机构建，打包工具针对电脑构建：
 

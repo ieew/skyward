@@ -207,7 +207,7 @@ impl Transfer {
         let device = skyward_mtp::Device {
             manufacturer: cfg.device.brand.clone(),
             model: info.model.clone(),
-            version: format!("Skyward {}", skyward_info::VERSION),
+            version: format!("Skyward {}", skyward_info::version(&cfg.device.codename)),
             serial: skyward_sys::prop("ro.serialno").unwrap_or_default(),
             name: info.model.clone(),
             battery: Box::new(|| skyward_info::battery_now().ok().flatten().map(|b| b.level)),
@@ -3109,7 +3109,7 @@ impl Pages<'_> {
                 let task = updates::Task::CheckSkyward { probe, codename: cfg.device.codename.clone() };
                 self.skyward_checker = Some(updates::Worker::start(task, self.servers.clone())?);
             }
-            // The zip goes into the recovery's own folder, which is
+            // The build goes into the recovery's own folder, which is
             // in memory, before its image goes into the recovery
             // partitions.
             Effect::UpdateSkyward(build) => {
